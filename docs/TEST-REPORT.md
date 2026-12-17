@@ -119,6 +119,14 @@ Ready/Failed. The grid is now also the default focus target, for boxes that star
 | Downloader unit tests (real HTTP server) | **10/10 PASS**: full download, resume after 2 connection drops, pause/resume, If-Range mismatch → restart, server ignoring Range, already-complete (416), 404, unreachable server, prompt cancel, Content-Range parsing |
 | Robolectric UI tests (TV D-pad flow, initial focus, edges, top bar, OK opens the download screen with a button focused, focus held inside dialogs, Back asks before cancelling, Install button focused when ready, error + Try again, focus restored to the same app, search, phone 2 columns, tablet ≥ 6, single app not stretched) | **5/5 PASS**, with screenshots of every state in `screenshots/android-app/`. These are rendered by Robolectric's native graphics on a simulated 1080p TV, phone and tablet, not on a device. In them, the 'Storage is low (1 KB free)' line and the 'Offline' badge are simulator artefacts (no storage or network in the test sandbox). |
 
+## GitHub Actions
+
+Run 50072890421 on branch `claude/jc-app-store-v2`: preinstalled-SDK step ✓, unit and UI tests ✓, lint ✓.
+It then stopped at **Prepare release signing key**, as designed, because the four signing secrets are not set
+in the repository yet (see SIGNING.md). Once they are added, the same workflow builds the signed APK, checks its
+certificate fingerprint and uploads it as the `JC-App-Store-APK` artifact. The APK delivered here was built and
+signed locally with the same key and the same Gradle configuration.
+
 ## Not tested (needs your devices)
 
 No emulator could run here (no hardware virtualisation), and no physical device was
