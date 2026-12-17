@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <radialGradient id="bb" cx="170" cy="80" r="640" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#27231b"/><stop offset=".5" stop-color="#121113"/><stop offset="1" stop-color="#060607"/></radialGradient>
+    <linearGradient id="dv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9b45f" stop-opacity="0"/><stop offset=".5" stop-color="#e6c477"/><stop offset="1" stop-color="#d9b45f" stop-opacity="0"/></linearGradient>
+    
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="110" y1="150" x2="400" y2="370">
+      <stop offset="0" stop-color="#a47c31"/>
+      <stop offset=".32" stop-color="#e8c87b"/>
+      <stop offset=".52" stop-color="#fdf0c4"/>
+      <stop offset=".72" stop-color="#d3a64d"/>
+      <stop offset="1" stop-color="#8e6722"/>
+    </linearGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0" stop-color="#f1d991"/>
+      <stop offset=".45" stop-color="#8f6a28"/>
+      <stop offset=".72" stop-color="#e0bc6a"/>
+      <stop offset="1" stop-color="#7a581c"/>
+    </linearGradient>
+    <radialGradient id="bg" cx="256" cy="140" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#25221b"/>
+      <stop offset=".5" stop-color="#121113"/>
+      <stop offset="1" stop-color="#060607"/>
+    </radialGradient>
+  
+  </defs>
+  <rect width="640" height="360" fill="url(#bb)"/>
+  <rect x="12" y="12" width="616" height="336" rx="24" fill="none" stroke="#d9b45f" stroke-opacity=".3" stroke-width="2"/>
+  <svg x="22" y="60" width="240" height="240" viewBox="0 0 512 512"><g transform="translate(256 256) scale(1) translate(-256 -256)"><g fill="none" stroke="url(#g)" stroke-width="42" stroke-linecap="round" transform="translate(30 0)"><path d="M150 166 V306 A36 36 0 0 1 78 306"/><path d="M369.5 197.6 A92 92 0 1 0 369.5 314.4"/></g></g></svg>
+  <rect x="270" y="112" width="2.5" height="136" fill="url(#dv)"/>
+  <text x="302" y="196" font-family="Montserrat" font-weight="600" font-size="46" fill="#f4ead2" letter-spacing="7">APP</text>
+  <text x="302" y="248" font-family="Montserrat" font-weight="600" font-size="46" fill="#f4ead2" letter-spacing="7">STORE</text>
+</svg>

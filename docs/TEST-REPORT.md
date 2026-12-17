@@ -1,0 +1,139 @@
+# JC App Store 2.0 — build and test report
+
+Date: 17 December 2026. Everything below was actually run. Nothing was tested on a
+physical TV, phone or emulator; see "Not tested" at the end.
+
+## Test environment
+
+- **Website:** Apache 2.4.58 + PHP 8.3.6 (mod_php) over HTTPS, with Hostinger-like limits
+  (`upload_max_filesize`/`post_max_size` 64M, `memory_limit` 128M,
+  `max_execution_time` 30). The `.htaccess` files were active, exactly as shipped.
+- **Real legacy data:** the **current live code** (App Vault TV update) was installed first.
+  An admin password was created with its setup form, and two apps with logos (PNG and
+  JPEG) were uploaded through the old admin. The 2.0 files were then copied over it, the
+  same way as the Hostinger upgrade.
+- **Browsers:** Chromium (Playwright) emulating TV 960×540 @2x with a Google TV user
+  agent, TV 1920×1080, desktop 1440×900, Galaxy Tab S4 and Pixel 7.
+
+## Website — upgrade and security (curl)
+
+| Check | Result |
+|---|---|
+| Existing apps, logos and catalogue shown unchanged after upgrade | PASS |
+| Old admin password works, no reset needed | PASS |
+| Automatic backup `storage/backups/apps-before-v2-<date>.json` created once | PASS |
+| `storage/password.txt`, `apps.json`, `trash.json`, `auth-throttle.json`, `backups/`, `.uploads/`, `storage/` listing, `inc/` | all **403** |
+| PHP file planted in `storage/` | **403**, never executed |
+| PHP code inside a `.png` in storage | served as `image/png`, not executed |
+| http:// → https:// | 301, single hop |
+| Security headers on pages | CSP (no inline script/style), HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy |
+| Admin cookie | `Secure`, `HttpOnly`, `SameSite=Strict`, regenerated on login |
+| Login with wrong CSRF token | rejected |
+| Admin API without a session | **401** |
+| Admin API without the CSRF header | **403** |
+| 5 wrong passwords | locked for 5 minutes (even the right password is refused during the lockout) |
+| Download with a bad id (`?download=../storage/password`) | 404 |
+
+## Website — downloads (curl, 239 MB APK)
+
+| Check | Result |
+|---|---|
+| Store links point straight at `storage/<file>.apk` (no PHP, no redirect) | PASS |
+| `Accept-Ranges: bytes`, exact `Content-Length`, `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment` | PASS |
+| `Accept-Encoding: gzip, br` request → APK still sent **uncompressed** | PASS |
+| `Range: bytes=100-199` → `206`, correct `Content-Range` | PASS |
+| Interrupted at 21 MB, resumed with `curl -C -` → 206, file byte-identical | PASS |
+| PHP fallback `?download=` supports Range / 206 | PASS, file byte-identical |
+| PHP fallback memory while streaming 239 MB | Apache worker ~36 MB RSS with `memory_limit` 128M, so the file is streamed, not loaded |
+| Catalogue API ETag → `If-None-Match` → **304** | PASS |
+
+**Speed measured on localhost:** static 0.27–0.38 s and PHP 0.19–0.23 s for 239 MB.
+These figures only show that neither path adds overhead locally; **they do not predict
+Hostinger speeds**. On shared hosting, the benefit of static serving is that a download
+does not hold a PHP worker (Hostinger limits PHP processes) and is not subject to the
+PHP execution time limit. Real-world speed depends on Hostinger and your connection and
+has not been measured.
+
+## Website — admin panel (Playwright): 26/26 PASS
+
+| Test | Result | Detail |
+|---|---|---|
+| Old administrator password signs in to the new admin | PASS | |
+| Server check reports healthy | PASS | Direct downloads with resume · chunk 16 MB |
+| Legacy apps listed | PASS | |
+| Detects name/version/code/package/icon from an aapt2-built APK (PNG icons, translated label) | PASS | Sky Weather · 4.1.7-beta · 417 · org.example.weather |
+| Detects details from the debug APK (adaptive icon) | PASS | |
+| Detects details from the release APK (R8-shrunk, obfuscated resource names) | PASS | |
+| Rejects PHP code renamed to `.apk` | PASS | "The file is too small to be an APK." |
+| Rejects a ZIP without AndroidManifest.xml | PASS | |
+| No stray files after rejected uploads | PASS | |
+| 250 MB upload: 2 forced connection drops recover automatically | PASS | "Connection interrupted — retrying in 2s" |
+| Page reloaded at ~50 %: same file resumes from the server offset | PASS | resumed at ~150 MB |
+| Pressing Save during the upload saves automatically when it finishes | PASS | |
+| 250 MB APK uploaded, validated and saved | PASS | ~9 s on localhost |
+| Stored file byte-identical to the original | PASS | |
+| Temporary upload files cleaned up | PASS | |
+| Legacy app: "Detect details from current APK" (reads the live file over HTTP Range) | PASS | |
+| Old APK still downloadable while its replacement uploads | PASS | |
+| Replacement keeps app id, name and the administrator's logo | PASS | |
+| Replaced file kept 6 h for in-progress downloads, then purged | PASS | purge verified by back-dating |
+| Delete asks for confirmation; Cancel keeps the app; confirm removes it | PASS | |
+| Admin search | PASS | |
+| No JavaScript errors | PASS | |
+
+## Website — storefront (Playwright): 26/26 PASS
+
+| Test | Result | Detail |
+|---|---|---|
+| TV: first app focused on load | PASS | ~80 ms on localhost |
+| TV: 4–6 cards per row | PASS | 5 at 960 dp, 6 at 1920 px |
+| TV: no Admin button, slogan, heading or footer | PASS | |
+| TV: Right / Down move to the correct card; Left at the edge stays put | PASS | |
+| TV: focused card auto-scrolls into view | PASS | |
+| TV: Up from the top row → search; Down from search → results | PASS | |
+| TV: search filters instantly; a single result is not stretched | PASS | 169 px card |
+| TV: one OK press = one download; an accidental double press is ignored; counted once | PASS | |
+| TV: focus stays on the card; last focused app restored after reload | PASS | |
+| TV: gold 3 px focus ring + 1.045× zoom | PASS | |
+| Desktop 6 columns, tablet 6, phone portrait 2, no horizontal scroll | PASS | |
+| Real APK file sizes shown | PASS | |
+| Empty-search message | PASS | |
+| Page weight, first visit with 14 apps | PASS | 18 requests, ~26 KB; server time ~5 ms |
+| No JavaScript errors | PASS | |
+
+Two bugs were found and fixed during testing: the TV focus ring could be missing when
+focus was set by script, and "Detect from current APK" replaced a custom logo. Both are
+re-tested above.
+
+## Android app
+
+| Check | Result |
+|---|---|
+| `gradle :app:assembleDebug` / `:app:assembleRelease` (R8 + resource shrinking) | PASS |
+| Release APK size | 468 KB, no third-party libraries |
+| `lintRelease` | 0 errors (cosmetic warnings only) |
+| Signature (apksigner) | v1 + v2 + v3, 1 signer, SHA-256 `b5d381d8…d62846fd` |
+| aapt2 badging | `com.jclicktv.appvault`, versionCode 2, versionName 2.0.0, minSdk 23, targetSdk 34, label "JC App Store", launcher + **leanback launcher**, TV banner, leanback and touchscreen not required (phones and TVs) |
+| Downloader unit tests (real HTTP server) | **10/10 PASS**: full download, resume after 2 connection drops, pause/resume, If-Range mismatch → restart, server ignoring Range, already-complete (416), 404, unreachable server, prompt cancel, Content-Range parsing |
+| Robolectric UI tests (TV D-pad flow, overlay focus, confirm-cancel, Install button focus, error/retry, focus restore, search, phone 2 columns, tablet ≥6, single app not stretched) | **Not run locally**: Maven Central rate-limited this machine (HTTP 429) when downloading the Robolectric Android runtime. They run in GitHub Actions on every push, and results plus UI screenshots appear as an artifact. |
+
+## Not tested (needs your devices)
+
+No emulator could run here (no hardware virtualisation), and no physical device was
+available. Please check the following on a real Android TV/Google TV box and a phone:
+
+1. Uninstall App Vault 1.0, install `JC-App-Store-2.0.0.apk`; launcher icon and the TV
+   banner appear on the TV home screen.
+2. Cold start: the app list appears immediately (from cache on the second launch).
+3. Remote: Up/Down/Left/Right/OK/Back, the gold focus ring, auto-scroll, the search button.
+4. OK on an app → progress screen (%, MB, speed, time left) → Pause/Resume → Back asks to
+   confirm cancelling.
+5. First install: the "Install unknown apps" permission screen opens. After allowing it
+   and pressing Back, the installer appears without restarting.
+6. After installing, the store shows **Installed**, and focus is back on the same app.
+7. Wi-Fi off during a download → "Retrying"; Wi-Fi back on → it continues.
+8. A large (200 MB+) APK on a low-power box: smooth progress, no freezes.
+9. Phone: touch scrolling, 2 columns, notification permission prompt (Android 13+),
+   download notification.
+10. On Hostinger: the admin **Server check** says "All good", and a real large upload
+    completes.

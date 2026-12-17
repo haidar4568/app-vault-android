@@ -1,0 +1,32 @@
+# JC App Store 2.0 — storage folder.
+# Everything here is PRIVATE (catalogue, password hash, statistics, backups, partial uploads)
+# EXCEPT the server-generated APK and logo files, which the web server sends directly
+# (fast, resumable with HTTP Range, no PHP involved).
+Options -Indexes
+Require all denied
+
+<FilesMatch "^[a-f0-9]{24}-[a-f0-9]{10}\.(apk|png|jpe?g|webp)$">
+  Require all granted
+</FilesMatch>
+
+# Nothing in this folder may ever execute as code.
+RemoveHandler .php .phtml .phar .pht .php3 .php4 .php5 .php7 .php8 .cgi .pl .py
+RemoveType .php .phtml .phar .pht
+<FilesMatch "\.(php\d?|phtml|phar|pht|cgi|pl|py|sh|htaccess)$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_mime.c>
+  AddType application/vnd.android.package-archive .apk
+  AddType image/webp .webp
+</IfModule>
+
+# APKs are already compressed: never gzip them (keeps Content-Length + Range working).
+SetEnvIfNoCase Request_URI "\.apk$" no-gzip dont-vary
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.apk$">
+    Header set Content-Disposition "attachment"
+  </FilesMatch>
+  Header set Cache-Control "public, max-age=31536000, immutable"
+</IfModule>

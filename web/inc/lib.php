@@ -1,0 +1,449 @@
+<?php
+/*
+ * JC App Store — shared helpers.
+ * Storage layout is unchanged from App Vault v1:
+ *   storage/apps.json       catalogue (list of {id,name,version,logo,file,...})
+ *   storage/password.txt    admin password hash (password_hash)
+ *   storage/<id>-<rand>.apk  application packages
+ *   storage/<id>-<rand>.png|jpeg|webp  logos
+ * New (optional) files: stats.json, trash.json, config.json, backups/, .uploads/
+ */
+declare(strict_types=1);
+
+const JC_VERSION = '2.0.0';
+const JC_BRAND = 'JC App Store';
+const JC_FILE_RE = '/^[a-f0-9]{24}-[a-f0-9]{10}\.(apk|png|jpe?g|webp)$/';
+const JC_ID_RE = '/^[a-f0-9]{24}$/';
+const JC_TRASH_GRACE = 6 * 3600;      // keep replaced/deleted files this long for in-flight downloads
+const JC_UPLOAD_TTL = 48 * 3600;      // abandoned chunked uploads are purged after this
+
+define('JC_ROOT', dirname(__DIR__));
+define('JC_STORAGE', JC_ROOT . '/storage');
+define('JC_DB', JC_STORAGE . '/apps.json');
+define('JC_PASS', JC_STORAGE . '/password.txt');
+define('JC_STATS', JC_STORAGE . '/stats.json');
+define('JC_TRASH', JC_STORAGE . '/trash.json');
+define('JC_CONFIG', JC_STORAGE . '/config.json');
+define('JC_AUTH', JC_STORAGE . '/auth-throttle.json');
+define('JC_UPLOADS', JC_STORAGE . '/.uploads');
+define('JC_BACKUPS', JC_STORAGE . '/backups');
+
+function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+
+function size_label($n): string {
+    $n = (float)$n;
+    if ($n >= 1073741824) return round($n / 1073741824, 2) . ' GB';
+    if ($n >= 1048576) return round($n / 1048576, $n >= 104857600 ? 0 : 1) . ' MB';
+    return max(1, (int)round($n / 1024)) . ' KB';
+}
+
+function version_label($v): string {
+    $v = trim((string)$v);
+    if ($v === '') return '';
+    return preg_match('/^v/i', $v) ? $v : 'v' . $v;
+}
+
+function is_https(): bool {
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (($_SERVER['SERVER_PORT'] ?? '') === '443');
+}
+
+function read_json(string $path, $default) {
+    if (!is_file($path)) return $default;
+    $raw = @file_get_contents($path);
+    if ($raw === false || $raw === '') return $default;
+    $data = json_decode($raw, true);
+    return is_array($data) ? $data : $default;
+}
+
+/** Write JSON atomically (temp file + rename) so readers never see a half-written file. */
+function write_json(string $path, $data): void {
+    $tmp = $path . '.tmp-' . bin2hex(random_bytes(4));
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($json === false || @file_put_contents($tmp, $json, LOCK_EX) === false) {
+        @unlink($tmp);
+        throw new RuntimeException('Unable to write ' . basename($path) . '. Check storage space and permissions.');
+    }
+    if (!@rename($tmp, $path)) {
+        @unlink($tmp);
+        throw new RuntimeException('Unable to save ' . basename($path) . '.');
+    }
+}
+
+/** Run $fn while holding the global catalogue lock. */
+function with_lock(callable $fn) {
+    $fh = fopen(JC_STORAGE . '/.lock', 'c');
+    if (!$fh) throw new RuntimeException('Storage folder is not writable.');
+    try {
+        flock($fh, LOCK_EX);
+        return $fn();
+    } finally {
+        flock($fh, LOCK_UN);
+        fclose($fh);
+    }
+}
+
+function load_apps(): array {
+    $apps = read_json(JC_DB, []);
+    return array_values(array_filter($apps, fn($a) => is_array($a) && isset($a['id'])));
+}
+
+function save_apps(array $apps): void {
+    if (!is_dir(JC_BACKUPS)) @mkdir(JC_BACKUPS, 0755, true);
+    if (is_file(JC_DB) && is_dir(JC_BACKUPS)) {
+        @copy(JC_DB, JC_BACKUPS . '/apps-' . date('Ymd-His') . '-' . bin2hex(random_bytes(2)) . '.json');
+        $old = glob(JC_BACKUPS . '/apps-*.json') ?: [];
+        sort($old);
+        foreach (array_slice($old, 0, max(0, count($old) - 30)) as $f) @unlink($f);
+    }
+    write_json(JC_DB, array_values($apps));
+}
+
+/** Absolute path of a storage file, only if the name is a server-generated one. */
+function storage_path(?string $name): ?string {
+    if (!$name || !preg_match(JC_FILE_RE, $name)) return null;
+    $p = JC_STORAGE . '/' . $name;
+    return is_file($p) ? $p : null;
+}
+
+function find_app(array $apps, string $id): ?int {
+    foreach ($apps as $i => $a) if (hash_equals((string)$a['id'], $id)) return $i;
+    return null;
+}
+
+function config(): array {
+    static $c = null;
+    if ($c === null) $c = read_json(JC_CONFIG, []) + ['direct' => true];
+    return $c;
+}
+
+function set_config(string $key, $value): void {
+    $c = read_json(JC_CONFIG, []);
+    $c[$key] = $value;
+    write_json(JC_CONFIG, $c);
+}
+
+function safe_download_name(array $a): string {
+    $base = preg_replace('/[^A-Za-z0-9._-]+/', '-', trim(($a['name'] ?? 'app') . ' ' . ($a['version'] ?? '')));
+    $base = trim((string)$base, '-.') ?: 'app';
+    return substr($base, 0, 80) . '.apk';
+}
+
+/** Public view of one catalogue entry, or null when its APK is missing. */
+function app_public(array $a): ?array {
+    $apk = storage_path($a['file'] ?? '');
+    if (!$apk) return null;
+    $direct = !empty(config()['direct']);
+    $logo = storage_path($a['logo'] ?? '') ? $a['logo'] : null;
+    return [
+        'id' => $a['id'],
+        'name' => (string)($a['name'] ?? ''),
+        'version' => (string)($a['version'] ?? ''),
+        'versionCode' => isset($a['versionCode']) && $a['versionCode'] !== '' ? (int)$a['versionCode'] : null,
+        'package' => (string)($a['package'] ?? ''),
+        'size' => filesize($apk),
+        'apk' => $direct ? 'storage/' . $a['file'] : '?download=' . $a['id'],
+        'logo' => $logo ? ($direct ? 'storage/' . $logo : '?logo=' . $a['id']) : null,
+        'fileName' => safe_download_name($a),
+        'updated' => (int)($a['updated'] ?? filemtime($apk)),
+    ];
+}
+
+function public_catalogue(): array {
+    $out = [];
+    foreach (load_apps() as $a) if ($p = app_public($a)) $out[] = $p;
+    return $out;
+}
+
+/* ---------- download statistics (tiny file, updated under its own lock) ---------- */
+
+function stats_hit(string $id): void {
+    $fh = @fopen(JC_STATS, 'c+');
+    if (!$fh) return;
+    flock($fh, LOCK_EX);
+    $raw = stream_get_contents($fh);
+    $s = json_decode($raw ?: '{}', true);
+    if (!is_array($s)) $s = [];
+    $s[$id] = (int)($s[$id] ?? 0) + 1;
+    ftruncate($fh, 0);
+    rewind($fh);
+    fwrite($fh, json_encode($s));
+    fflush($fh);
+    flock($fh, LOCK_UN);
+    fclose($fh);
+}
+
+function stats(): array { return read_json(JC_STATS, []); }
+
+/* ---------- deferred deletion of replaced files ---------- */
+
+function trash_file(?string $name): void {
+    if (!$name || !preg_match(JC_FILE_RE, $name)) return;
+    $t = read_json(JC_TRASH, []);
+    $t[] = ['file' => $name, 'at' => time()];
+    write_json(JC_TRASH, $t);
+}
+
+function purge_trash(bool $force = false): void {
+    $t = read_json(JC_TRASH, []);
+    if (!$t) return;
+    $inUse = [];
+    foreach (load_apps() as $a) { $inUse[$a['file'] ?? ''] = 1; $inUse[$a['logo'] ?? ''] = 1; }
+    $keep = [];
+    foreach ($t as $e) {
+        $name = $e['file'] ?? '';
+        if (isset($inUse[$name])) continue;                     // re-used: never delete
+        if ($force || time() - (int)($e['at'] ?? 0) > JC_TRASH_GRACE) {
+            if ($p = storage_path($name)) @unlink($p);
+        } else {
+            $keep[] = $e;
+        }
+    }
+    write_json(JC_TRASH, $keep);
+}
+
+function purge_uploads(): void {
+    foreach (glob(JC_UPLOADS . '/*') ?: [] as $f) {
+        if (basename($f) === '.htaccess') continue;
+        if (is_file($f) && time() - filemtime($f) > JC_UPLOAD_TTL) @unlink($f);
+    }
+}
+
+/* ---------- one-time safety backup when v2 first runs ---------- */
+
+function ensure_storage(): void {
+    if (!is_dir(JC_UPLOADS)) {
+        @mkdir(JC_UPLOADS, 0755, true);
+        @file_put_contents(JC_UPLOADS . '/.htaccess', "Require all denied\n");
+    }
+    if (!is_dir(JC_BACKUPS)) {
+        @mkdir(JC_BACKUPS, 0755, true);
+        @file_put_contents(JC_BACKUPS . '/.htaccess', "Require all denied\n");
+    }
+    $marker = JC_BACKUPS . '/.v2-initial-backup';
+    if (!is_file($marker) && is_dir(JC_BACKUPS)) {
+        if (is_file(JC_DB)) @copy(JC_DB, JC_BACKUPS . '/apps-before-v2-' . date('Ymd-His') . '.json');
+        @file_put_contents($marker, date('c'));
+    }
+}
+
+/* ---------- sessions, CSRF, authentication ---------- */
+
+function start_admin_session(): void {
+    if (session_status() === PHP_SESSION_ACTIVE) return;
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    session_name('JCASADMIN');
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    session_set_cookie_params(['lifetime' => 0, 'path' => $path, 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Strict']);
+    session_start();
+    if (!empty($_SESSION['admin']) && time() - (int)($_SESSION['seen'] ?? 0) > 4 * 3600) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+    }
+    $_SESSION['seen'] = time();
+    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
+}
+
+function is_admin(): bool { return !empty($_SESSION['admin']); }
+
+function csrf_ok(?string $token): bool {
+    return is_string($token) && !empty($_SESSION['csrf']) && hash_equals($_SESSION['csrf'], $token);
+}
+
+function client_key(): string { return hash('sha256', ($_SERVER['REMOTE_ADDR'] ?? '') . '|jcas'); }
+
+function throttle_check(): void {
+    $t = read_json(JC_AUTH, []);
+    $e = $t[client_key()] ?? null;
+    if ($e && ($e['until'] ?? 0) > time()) {
+        $min = (int)ceil(($e['until'] - time()) / 60);
+        throw new RuntimeException("Too many attempts. Try again in $min minute" . ($min === 1 ? '' : 's') . '.');
+    }
+}
+
+function throttle_fail(): void {
+    $t = read_json(JC_AUTH, []);
+    foreach ($t as $k => $e) if (($e['at'] ?? 0) < time() - 86400) unset($t[$k]);
+    $k = client_key();
+    $n = (int)($t[$k]['n'] ?? 0) + 1;
+    $t[$k] = ['n' => $n, 'at' => time(), 'until' => $n >= 5 ? time() + 60 * min(60, 5 * ($n - 4)) : 0];
+    write_json(JC_AUTH, $t);
+}
+
+function throttle_clear(): void {
+    $t = read_json(JC_AUTH, []);
+    unset($t[client_key()]);
+    write_json(JC_AUTH, $t);
+}
+
+/* ---------- HTTP helpers ---------- */
+
+function security_headers(bool $html = true): void {
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: same-origin');
+    if ($html) {
+        header('X-Frame-Options: DENY');
+        header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'");
+    }
+    if (is_https()) header('Strict-Transport-Security: max-age=31536000');
+}
+
+function json_out($data, int $code = 200): never {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    security_headers(false);
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function ini_bytes(string $key): int {
+    $v = trim((string)ini_get($key));
+    if ($v === '' || $v === '-1' || $v === '0') return PHP_INT_MAX;
+    $n = (int)$v;
+    switch (strtolower(substr($v, -1))) {
+        case 'g': $n *= 1024;
+        case 'm': $n *= 1024;
+        case 'k': $n *= 1024;
+    }
+    return $n;
+}
+
+/** Largest safe raw-body chunk for this server (raw bodies are bounded by post_max_size). */
+function chunk_size(): int {
+    $limit = min(ini_bytes('post_max_size'), ini_bytes('upload_max_filesize'));
+    $c = min(16 * 1048576, (int)floor($limit * 0.8));
+    return max(256 * 1024, $c);
+}
+
+/**
+ * Stream a file with HTTP Range support, without loading it into memory.
+ * Used by the legacy ?download= / ?logo= endpoints (direct web-server serving is preferred).
+ */
+function send_file(string $path, string $mime, ?string $downloadName, int $maxAge): never {
+    $size = filesize($path);
+    $mtime = filemtime($path);
+    $etag = '"' . dechex($size) . '-' . dechex($mtime) . '"';
+    header('Content-Type: ' . $mime);
+    header('X-Content-Type-Options: nosniff');
+    header('Accept-Ranges: bytes');
+    header('ETag: ' . $etag);
+    header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $mtime) . ' GMT');
+    header('Cache-Control: public, max-age=' . $maxAge);
+    if ($downloadName) header('Content-Disposition: attachment; filename="' . $downloadName . '"');
+    if (trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) { http_response_code(304); exit; }
+
+    $start = 0; $end = $size - 1;
+    $range = $_SERVER['HTTP_RANGE'] ?? '';
+    $ifRange = trim($_SERVER['HTTP_IF_RANGE'] ?? '');
+    if ($range !== '' && ($ifRange === '' || $ifRange === $etag)) {
+        if (!preg_match('/^bytes=(\d*)-(\d*)$/', trim($range), $m) || ($m[1] === '' && $m[2] === '')) {
+            http_response_code(416); header("Content-Range: bytes */$size"); exit;
+        }
+        if ($m[1] === '') { $start = max(0, $size - (int)$m[2]); }
+        else { $start = (int)$m[1]; if ($m[2] !== '') $end = min($end, (int)$m[2]); }
+        if ($start > $end || $start >= $size) { http_response_code(416); header("Content-Range: bytes */$size"); exit; }
+        http_response_code(206);
+        header("Content-Range: bytes $start-$end/$size");
+    }
+    $len = $end - $start + 1;
+    header('Content-Length: ' . $len);
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') exit;
+
+    @ini_set('zlib.output_compression', 'Off');
+    if (function_exists('apache_setenv')) @apache_setenv('no-gzip', '1');
+    while (ob_get_level() > 0) ob_end_clean();
+    @set_time_limit(0);
+    $fh = fopen($path, 'rb');
+    fseek($fh, $start);
+    while ($len > 0 && !feof($fh) && !connection_aborted()) {
+        $buf = fread($fh, (int)min(1048576, $len));
+        if ($buf === false || $buf === '') break;
+        echo $buf;
+        flush();
+        $len -= strlen($buf);
+    }
+    fclose($fh);
+    exit;
+}
+
+/* ---------- APK validation (no ZipArchive dependency required) ---------- */
+
+/** Returns null when the file is a structurally valid APK, otherwise an error message. */
+function apk_problem(string $path): ?string {
+    $size = filesize($path);
+    if ($size < 100) return 'The file is too small to be an APK.';
+    $fh = fopen($path, 'rb');
+    if (!$fh) return 'Unable to read the uploaded file.';
+    try {
+        if (fread($fh, 4) !== "PK\x03\x04") return 'This file is not an APK (ZIP signature missing).';
+        if (class_exists('ZipArchive')) {
+            $z = new ZipArchive();
+            if ($z->open($path, ZipArchive::RDONLY) !== true) return 'The APK archive is damaged or incomplete.';
+            $ok = $z->locateName('AndroidManifest.xml') !== false;
+            $z->close();
+            return $ok ? null : 'AndroidManifest.xml is missing — this is not an installable APK.';
+        }
+        $tailLen = (int)min($size, 65557);
+        fseek($fh, $size - $tailLen);
+        $tail = fread($fh, $tailLen);
+        $p = strrpos($tail, "PK\x05\x06");
+        if ($p === false) return 'The APK archive is damaged or incomplete (no central directory).';
+        $eocd = unpack('vdisk/vcdDisk/ventriesDisk/ventries/VcdSize/VcdOffset', substr($tail, $p + 4, 16));
+        if ($eocd['cdOffset'] === 0xFFFFFFFF) return null; // ZIP64: accept, installer will verify
+        if ($eocd['cdOffset'] + $eocd['cdSize'] > $size) return 'The APK archive is truncated.';
+        fseek($fh, $eocd['cdOffset']);
+        $cd = fread($fh, (int)min($eocd['cdSize'], 64 * 1048576));
+        $o = 0; $n = strlen($cd);
+        while ($o + 46 <= $n && substr($cd, $o, 4) === "PK\x01\x02") {
+            $f = unpack('vnameLen/vextraLen/vcommentLen', substr($cd, $o + 28, 6));
+            if (substr($cd, $o + 46, $f['nameLen']) === 'AndroidManifest.xml') return null;
+            $o += 46 + $f['nameLen'] + $f['extraLen'] + $f['commentLen'];
+        }
+        return 'AndroidManifest.xml is missing — this is not an installable APK.';
+    } finally {
+        fclose($fh);
+    }
+}
+
+/** Validate an uploaded logo and store it (downscaled to ≤512px when GD is available). Returns the stored file name. */
+function store_logo(string $tmp, string $id): string {
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
+    $ext = ['image/png' => 'png', 'image/jpeg' => 'jpeg', 'image/webp' => 'webp'][$mime] ?? null;
+    if (!$ext) throw new RuntimeException('Logos must be PNG, JPEG or WebP images.');
+    if (filesize($tmp) > 8 * 1048576) throw new RuntimeException('Logo is larger than 8 MB.');
+    $info = @getimagesize($tmp);
+    if (!$info || $info[0] < 16 || $info[1] < 16) throw new RuntimeException('The logo image could not be read.');
+    $name = $id . '-' . bin2hex(random_bytes(5));
+    if (function_exists('imagecreatefromstring') && max($info[0], $info[1]) > 512) {
+        $src = @imagecreatefromstring((string)file_get_contents($tmp));
+        if ($src) {
+            $scale = 512 / max($info[0], $info[1]);
+            $w = max(1, (int)round($info[0] * $scale)); $hgt = max(1, (int)round($info[1] * $scale));
+            $dst = imagecreatetruecolor($w, $hgt);
+            imagealphablending($dst, false); imagesavealpha($dst, true);
+            imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
+            imagecopyresampled($dst, $src, 0, 0, 0, 0, $w, $hgt, $info[0], $info[1]);
+            $out = JC_STORAGE . '/' . $name . '.png';
+            $ok = imagepng($dst, $out, 6);
+            imagedestroy($src); imagedestroy($dst);
+            if ($ok) return $name . '.png';
+        }
+    }
+    $file = $name . '.' . $ext;
+    $ok = is_uploaded_file($tmp) ? move_uploaded_file($tmp, JC_STORAGE . '/' . $file) : copy($tmp, JC_STORAGE . '/' . $file);
+    if (!$ok) throw new RuntimeException('Unable to save the logo. Check storage space.');
+    return $file;
+}
+
+/** Cache-busting token for assets/ (they are cached for a year, so it changes whenever a file is updated). */
+function asset_version(): string {
+    $t = 0;
+    foreach (['app.css', 'store.js', 'admin.js', 'logo-mark.svg'] as $f) {
+        $p = JC_ROOT . '/assets/' . $f;
+        if (is_file($p)) $t = max($t, (int)filemtime($p));
+    }
+    return JC_VERSION . '.' . base_convert((string)$t, 10, 36);
+}

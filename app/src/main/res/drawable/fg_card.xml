@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn on top of each card: thick metallic-gold ring when the card is selected with the remote. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:exitFadeDuration="90">
+    <item android:state_selected="true">
+        <layer-list>
+            <item><shape><corners android:radius="16dp"/><stroke android:width="3dp" android:color="#FFE8C571"/></shape></item>
+            <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                <shape><corners android:radius="13dp"/><stroke android:width="1dp" android:color="#66FBEEC0"/><solid android:color="#0DF6E3A5"/></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_pressed="true"><shape><corners android:radius="16dp"/><solid android:color="#1AFFFFFF"/><stroke android:width="2dp" android:color="@color/gold"/></shape></item>
+    <item><color android:color="@android:color/transparent"/></item>
+</selector>

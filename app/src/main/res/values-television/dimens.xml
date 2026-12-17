@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android TV / Google TV: readable from 3 m, 5 cards per row on a 960dp-wide screen -->
+    <dimen name="bar_h">68dp</dimen>
+    <dimen name="bar_pad">32dp</dimen>
+    <dimen name="bar_logo">38dp</dimen>
+    <dimen name="bar_btn">46dp</dimen>
+    <dimen name="brand_text">21sp</dimen>
+    <dimen name="search_w">300dp</dimen>
+    <dimen name="grid_pad_h">30dp</dimen>
+    <dimen name="grid_pad_top">20dp</dimen>
+    <dimen name="grid_gap">20dp</dimen>
+    <dimen name="card_min">150dp</dimen>
+    <dimen name="card_pad">14dp</dimen>
+    <dimen name="name_text">16sp</dimen>
+    <dimen name="meta_text">13sp</dimen>
+    <dimen name="pill_h">36dp</dimen>
+    <dimen name="pill_text">14sp</dimen>
+    <dimen name="panel_pad">34dp</dimen>
+    <dimen name="panel_max">720dp</dimen>
+    <dimen name="dl_logo">124dp</dimen>
+    <dimen name="dl_name">27sp</dimen>
+    <dimen name="dl_sub">17sp</dimen>
+    <dimen name="dl_pct">54sp</dimen>
+    <dimen name="dl_info">18sp</dimen>
+    <dimen name="dl_bar">14dp</dimen>
+    <dimen name="btn_h">58dp</dimen>
+    <dimen name="btn_text">19sp</dimen>
+    <dimen name="btn_min_w">200dp</dimen>
+    <dimen name="state_text">19sp</dimen>
+</resources>

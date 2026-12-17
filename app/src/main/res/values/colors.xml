@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#FF09090A</color>
+    <color name="bg2">#FF111113</color>
+    <color name="line">#FF26231E</color>
+    <color name="line2">#FF3A3327</color>
+    <color name="text">#FFF5F2EA</color>
+    <color name="muted">#FF9D978B</color>
+    <color name="dim">#FF6F6A61</color>
+    <color name="gold">#FFD9B45F</color>
+    <color name="gold_hi">#FFF6E3A5</color>
+    <color name="gold_text">#FFE6C477</color>
+    <color name="ink">#FF1A1307</color>
+    <color name="scrim">#EB050506</color>
+</resources>

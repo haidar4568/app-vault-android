@@ -1,0 +1,17 @@
+# Build output
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+# Signing material must never be committed
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+signing/
+# Website runtime data (never commit real storage)
+web/storage/*
+!web/storage/.htaccess

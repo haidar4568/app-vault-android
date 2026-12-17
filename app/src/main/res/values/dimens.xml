@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="bar_h">56dp</dimen>
+    <dimen name="bar_pad">16dp</dimen>
+    <dimen name="bar_logo">32dp</dimen>
+    <dimen name="bar_btn">42dp</dimen>
+    <dimen name="brand_text">18sp</dimen>
+    <dimen name="search_w">220dp</dimen>
+    <dimen name="grid_pad_h">14dp</dimen>
+    <dimen name="grid_pad_top">14dp</dimen>
+    <dimen name="grid_gap">12dp</dimen>
+    <dimen name="card_min">150dp</dimen>
+    <dimen name="card_pad">12dp</dimen>
+    <dimen name="name_text">15sp</dimen>
+    <dimen name="meta_text">12sp</dimen>
+    <dimen name="pill_h">34dp</dimen>
+    <dimen name="pill_text">13.5sp</dimen>
+    <dimen name="panel_pad">22dp</dimen>
+    <dimen name="panel_max">560dp</dimen>
+    <dimen name="dl_logo">84dp</dimen>
+    <dimen name="dl_name">20sp</dimen>
+    <dimen name="dl_sub">14sp</dimen>
+    <dimen name="dl_pct">38sp</dimen>
+    <dimen name="dl_info">14sp</dimen>
+    <dimen name="dl_bar">12dp</dimen>
+    <dimen name="btn_h">52dp</dimen>
+    <dimen name="btn_text">16sp</dimen>
+    <dimen name="btn_min_w">150dp</dimen>
+    <dimen name="state_text">16sp</dimen>
+</resources>

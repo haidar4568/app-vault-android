@@ -1,10 +1,17 @@
-name: Build App Vault APK
+name: Build JC App Store APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # Public SHA-256 fingerprint of the JC App Store release certificate. The build fails if the
+  # APK is signed with anything else, so the signing key can never change silently.
+  EXPECTED_CERT_SHA256: b5d381d8742ff3c0f9d9bf8b947fa4811bb7e3595dda3993e32df510d62846fd
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -17,6 +24,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Unchanged from the last working build: uses the SDK preinstalled on the runner.
       - name: Locate and prepare Android SDK
         shell: bash
         run: |
@@ -32,8 +40,67 @@ jobs:
             set -o pipefail
             "$MANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
           fi
-      - run: gradle :app:assembleDebug
+
+      - name: Unit and UI tests (downloader + Robolectric TV/phone UI)
+        run: gradle :app:testDebugUnitTest -PuiShots
+
+      - name: Lint
+        run: gradle :app:lintRelease
+
+      - name: Prepare release signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          JCAS_KEYSTORE_PASSWORD: ${{ secrets.JCAS_KEYSTORE_PASSWORD }}
+          JCAS_KEY_ALIAS: ${{ secrets.JCAS_KEY_ALIAS }}
+          JCAS_KEY_PASSWORD: ${{ secrets.JCAS_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$JCAS_KEYSTORE_PASSWORD" ] || [ -z "$JCAS_KEY_ALIAS" ] || [ -z "$JCAS_KEY_PASSWORD" ]; then
+            echo "::error::Release signing secrets are missing. Add ANDROID_KEYSTORE_BASE64, JCAS_KEYSTORE_PASSWORD, JCAS_KEY_ALIAS and JCAS_KEY_PASSWORD under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          KS="$RUNNER_TEMP/jc-app-store-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          echo "JCAS_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          JCAS_KEYSTORE_PASSWORD: ${{ secrets.JCAS_KEYSTORE_PASSWORD }}
+          JCAS_KEY_ALIAS: ${{ secrets.JCAS_KEY_ALIAS }}
+          JCAS_KEY_PASSWORD: ${{ secrets.JCAS_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease
+
+      - name: Verify signature and certificate
+        shell: bash
+        run: |
+          APK=$(ls app/build/outputs/apk/release/JC-App-Store-*-release.apk)
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" verify --verbose --print-certs "$APK" | tee signer.txt
+          ACTUAL=$(grep -m1 'certificate SHA-256 digest' signer.txt | awk '{print $NF}')
+          if [ "$ACTUAL" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK is signed with an unexpected certificate ($ACTUAL). Refusing to publish."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK" | head -3
+          sha256sum "$APK"
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/jc-app-store-release.jks"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: App-Vault-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JC-App-Store-APK
+          path: app/build/outputs/apk/release/JC-App-Store-*-release.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports-and-ui-screenshots
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-release.html
+            app/build/ui-screens/
+          if-no-files-found: ignore
