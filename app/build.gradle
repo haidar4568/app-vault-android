@@ -58,7 +58,9 @@ android {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
         // Screenshots need Robolectric's native graphics: run with -PuiShots=true (downloads its native runtime).
-        unitTests.all { systemProperty 'robolectric.graphicsMode', project.hasProperty('uiShots') ? 'NATIVE' : 'LEGACY'; maxHeapSize = '2g'; testLogging { events 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = false } }
+        // Robolectric fetches its Android runtime at test time; Google's Maven Central mirror avoids the rate limits
+        // (HTTP 429) that Maven Central applies to these large downloads.
+        unitTests.all { systemProperty 'robolectric.graphicsMode', project.hasProperty('uiShots') ? 'NATIVE' : 'LEGACY'; systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'; maxHeapSize = '2g'; testLogging { events 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = false } }
     }
 }
 

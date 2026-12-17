@@ -101,9 +101,11 @@ has not been measured.
 | Page weight, first visit with 14 apps | PASS | 18 requests, ~26 KB; server time ~5 ms |
 | No JavaScript errors | PASS | |
 
-Two bugs were found and fixed during testing: the TV focus ring could be missing when
-focus was set by script, and "Detect from current APK" replaced a custom logo. Both are
-re-tested above.
+Bugs found and fixed during testing, all re-tested above: on the website, the TV focus ring could be missing when
+focus was set by script; "Detect from current APK" replaced a custom logo; completed but unsaved
+uploads waited 48 h for cleanup; the catalogue-size stat did not refresh. In the app, downloads were not
+counted in the admin statistics, the progress % was not clamped, and the bar eased instead of jumping on
+Ready/Failed. The grid is now also the default focus target, for boxes that start in touch mode.
 
 ## Android app
 
@@ -115,7 +117,7 @@ re-tested above.
 | Signature (apksigner) | v1 + v2 + v3, 1 signer, SHA-256 `b5d381d8…d62846fd` |
 | aapt2 badging | `com.jclicktv.appvault`, versionCode 2, versionName 2.0.0, minSdk 23, targetSdk 34, label "JC App Store", launcher + **leanback launcher**, TV banner, leanback and touchscreen not required (phones and TVs) |
 | Downloader unit tests (real HTTP server) | **10/10 PASS**: full download, resume after 2 connection drops, pause/resume, If-Range mismatch → restart, server ignoring Range, already-complete (416), 404, unreachable server, prompt cancel, Content-Range parsing |
-| Robolectric UI tests (TV D-pad flow, overlay focus, confirm-cancel, Install button focus, error/retry, focus restore, search, phone 2 columns, tablet ≥6, single app not stretched) | **Not run locally**: Maven Central rate-limited this machine (HTTP 429) when downloading the Robolectric Android runtime. They run in GitHub Actions on every push, and results plus UI screenshots appear as an artifact. |
+| Robolectric UI tests (TV D-pad flow, initial focus, edges, top bar, OK opens the download screen with a button focused, focus held inside dialogs, Back asks before cancelling, Install button focused when ready, error + Try again, focus restored to the same app, search, phone 2 columns, tablet ≥ 6, single app not stretched) | **5/5 PASS**, with screenshots of every state in `screenshots/android-app/`. These are rendered by Robolectric's native graphics on a simulated 1080p TV, phone and tablet, not on a device. In them, the 'Storage is low (1 KB free)' line and the 'Offline' badge are simulator artefacts (no storage or network in the test sandbox). |
 
 ## Not tested (needs your devices)
 

@@ -42,7 +42,7 @@ final class Downloads {
         boolean active() { return state == State.CONNECTING || state == State.DOWNLOADING || state == State.RETRYING || state == State.VERIFYING; }
 
         long etaSeconds() {
-            if (speed < 1 || total <= 0) return -1;
+            if (speed < 1 || total <= 0 || done >= total) return -1;
             return (long) Math.ceil((total - done) / speed);
         }
     }

@@ -49,7 +49,7 @@ public class StoreUiTest {
             {"Tubio", "1.0.5", "247463936", "#E53935", "#7F1414"},
             {"JC Player", "3.2.1", "48234496", "#D9B45F", "#6B5124"},
             {"StreamBox", "2.4", "91226112", "#1E88E5", "#0D3C73"},
-            {"Kodi", "21.1", "86507520", "#26A69A", "#0B4A43"},
+            {"Media Center", "21.1", "86507520", "#26A69A", "#0B4A43"},
             {"Weather Live", "7.0.2", "21495808", "#FFB300", "#8A4B00"},
             {"File Commander", "5.9", "15728640", "#8E24AA", "#3E0F52"},
             {"Music Hub", "1.12", "33554432", "#43A047", "#16431A"},
@@ -109,6 +109,10 @@ public class StoreUiTest {
     }
 
     private void launch() throws Exception {
+        // Android TV devices start out of touch mode (no touchscreen); Robolectric defaults to touch mode.
+        boolean tv = (app.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+        if (tv) androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false);
         controller = Robolectric.buildActivity(MainActivity.class).setup();
         activity = controller.get();
         settle(600);
@@ -122,9 +126,23 @@ public class StoreUiTest {
         }
     }
 
+    /**
+     * Sends a key like the real input pipeline: the view hierarchy gets it first and, if nobody consumes a D-pad
+     * key, focus moves with focusSearch() — what ViewRootImpl.performFocusNavigation() does on a device (Robolectric
+     * delivers keys straight to the decor view and skips that stage).
+     */
     private void key(int code) throws Exception {
         View root = activity.getWindow().getDecorView();
-        root.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        boolean handled = root.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        if (!handled) {
+            int dir = code == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : code == KeyEvent.KEYCODE_DPAD_DOWN ? View.FOCUS_DOWN
+                    : code == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : code == KeyEvent.KEYCODE_DPAD_RIGHT ? View.FOCUS_RIGHT : 0;
+            View f = focused();
+            if (dir != 0 && f != null) {
+                View next = f.focusSearch(dir);
+                if (next != null && next != f) next.requestFocus(dir);
+            }
+        }
         root.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
         settle(200);
     }
@@ -202,7 +220,8 @@ public class StoreUiTest {
         // OK on an app opens the download screen with a button focused, in one press.
         key(KeyEvent.KEYCODE_DPAD_LEFT);
         int chosen = g.getSelectedItemPosition();
-        Downloads.Task t = fakeTask(chosen, Downloads.State.DOWNLOADING, 121L * 1048576);
+        Catalog.App chosenApp = ((CardAdapter) g.getAdapter()).getItem(chosen);
+        Downloads.Task t = fakeTask(chosen, Downloads.State.DOWNLOADING, (long) (chosenApp.size * 0.42));
         key(KeyEvent.KEYCODE_DPAD_CENTER);
         View overlay = activity.findViewById(R.id.overlay);
         assertEquals(View.VISIBLE, overlay.getVisibility());

@@ -518,7 +518,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
                 if (t == null) { closeOverlay(); return; }
                 dlStatus.setText("Ready to install");
                 dlPct.setText("100%");
-                dlBar.setProgress(1f, true);
+                dlBar.setProgress(1f, false);
                 dlBytes.setText(Fmt.bytes(t.total > 0 ? t.total : t.file.length()));
                 dlRate.setText("Download complete · verified");
                 long free = downloads.freeBytes();
@@ -548,6 +548,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
             case FAILED: {
                 if (t == null) { closeOverlay(); return; }
                 renderProgress(t);
+                if (t.total > 0) dlBar.setProgress((float) t.done / t.total, false);   // show where it stopped, no easing
                 dlBar.setMode(2);
                 dlStatus.setText(t.failure == HttpDownloader.Failure.STORAGE ? "Not enough storage" : "Download failed");
                 dlRate.setText(t.done > 0 && t.failure != HttpDownloader.Failure.SIZE_MISMATCH ? "Progress saved" : "");
@@ -568,7 +569,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     }
 
     private void renderProgress(Downloads.Task t) {
-        float f = t.total > 0 ? (float) t.done / t.total : 0f;
+        float f = t.total > 0 ? Math.max(0f, Math.min(1f, (float) t.done / t.total)) : 0f;
         boolean unknown = t.total <= 0 || (t.state == Downloads.State.CONNECTING && t.done == 0);
         if (unknown) dlBar.setIndeterminate(true);
         else dlBar.setProgress(f, true);
