@@ -163,7 +163,7 @@ public class StoreUiTest {
     }
 
     @Test
-    @Config(qualifiers = "en-television-land-w960dp-h540dp-xhdpi")
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
     public void tvRemoteNavigationAndDownloadFlow() throws Exception {
         launch();
         GridView g = grid();
@@ -252,7 +252,7 @@ public class StoreUiTest {
     }
 
     @Test
-    @Config(qualifiers = "en-television-land-w960dp-h540dp-xhdpi")
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
     public void tvSearchFiltersAndReturnsToResults() throws Exception {
         launch();
         key(KeyEvent.KEYCODE_DPAD_UP);
@@ -274,7 +274,7 @@ public class StoreUiTest {
     }
 
     @Test
-    @Config(qualifiers = "en-port-w392dp-h850dp-xxhdpi")
+    @Config(qualifiers = "en-w392dp-h850dp-port-xxhdpi")
     public void phonePortraitTwoColumns() throws Exception {
         launch();
         assertEquals(2, grid().getNumColumns());
@@ -282,7 +282,7 @@ public class StoreUiTest {
     }
 
     @Test
-    @Config(qualifiers = "en-land-w1280dp-h800dp-xhdpi")
+    @Config(qualifiers = "en-w1280dp-h800dp-land-xhdpi")
     public void tabletAdaptiveGrid() throws Exception {
         launch();
         assertTrue(grid().getNumColumns() >= 6);
@@ -290,7 +290,7 @@ public class StoreUiTest {
     }
 
     @Test
-    @Config(qualifiers = "en-television-land-w960dp-h540dp-xhdpi")
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
     public void singleAppDoesNotStretch() throws Exception {
         File c = new File(app.getFilesDir(), "catalog.json");
         JSONObject all = new JSONObject(new String(java.nio.file.Files.readAllBytes(c.toPath()), StandardCharsets.UTF_8));

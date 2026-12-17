@@ -58,7 +58,7 @@ android {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
         // Screenshots need Robolectric's native graphics: run with -PuiShots=true (downloads its native runtime).
-        unitTests.all { systemProperty 'robolectric.graphicsMode', project.hasProperty('uiShots') ? 'NATIVE' : 'LEGACY'; maxHeapSize = '2g' }
+        unitTests.all { systemProperty 'robolectric.graphicsMode', project.hasProperty('uiShots') ? 'NATIVE' : 'LEGACY'; maxHeapSize = '2g'; testLogging { events 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = false } }
     }
 }
 
