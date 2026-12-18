@@ -41,6 +41,13 @@ the guide exactly: rename `apps1` → `jcappstore`, extract
 | Signature | v1 + v2 + v3, certificate SHA-256 `b5d381d8…d62846fd` (**unchanged**) |
 | Badging | `com.jclicktv.appvault` (unchanged), versionCode 3, versionName 2.0.1 |
 
+**Found and fixed:** in GitHub Actions, the UI tests briefly reached the real
+`https://jclicktv.com/jcappstore/` and loaded its catalogue instead of their own test data.
+They are now fully offline. This was re-checked with a reachable copy of the site, and the
+server log shows no catalogue request from the UI tests. GitHub Actions run 50201079193
+(commit de9123c): unit and UI tests ✓, lint ✓. It then stopped at the signing step only
+because the four signing secrets are not added yet.
+
 **Installation:** the handoff to Android's package installer cannot run without a real
 device or emulator, so it was **not tested**. It is unchanged from 2.0.0. Please check it on
 your TV (list below). Because the package and certificate are unchanged, 2.0.1 installs as an
