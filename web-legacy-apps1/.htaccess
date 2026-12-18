@@ -1,0 +1,13 @@
+# JC App Store moved from /apps1/ to /jcappstore/.
+# Every old address (store, ?tv=1, ?admin, ?api=..., ?download=..., storage/<file>.apk) is forwarded to the same
+# address under /jcappstore/, with its query string. The redirect is temporary (302/307) so that rolling back
+# stays possible; POST requests use 307 so they keep their method and body.
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_METHOD} =POST
+  RewriteRule ^(.*)$ https://jclicktv.com/jcappstore/$1 [R=307,L]
+  RewriteRule ^(.*)$ https://jclicktv.com/jcappstore/$1 [R=302,L]
+</IfModule>

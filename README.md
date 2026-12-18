@@ -1,7 +1,7 @@
 # JC App Store
 
 A lightweight APK download centre for Android TV, Google TV and phones, plus its website
-and admin panel (https://jclicktv.com/apps1/). Formerly *App Vault*. The package ID is
+and admin panel (https://jclicktv.com/jcappstore/, admin at `?admin`). Formerly *App Vault*. The package ID is
 still `com.jclicktv.appvault`.
 
 ## Repository layout
@@ -9,7 +9,9 @@ still `com.jclicktv.appvault`.
 | Path | What |
 |---|---|
 | `app/` | Native Android app: framework classes only, no AndroidX, minSdk 23 / targetSdk 34 |
-| `web/` | Website for Hostinger shared hosting (PHP 8.1+, no database) |
+| `web/` | Website for Hostinger shared hosting (PHP 8.1+, no database), served from `public_html/jcappstore/` |
+| `web-legacy-apps1/` | Forwarder for the previous address `public_html/apps1/` → `/jcappstore/` (302/307, path and query kept) |
+| `docs/` | Hostinger move/upgrade guides, signing and GitHub secrets guides, test report |
 | `branding/` | JC logo sources (`mark.svg`), TV banner and the generator script for all icon sizes |
 | `.github/workflows/build.yml` | Tests, lint, signed release build, certificate check |
 
@@ -38,14 +40,16 @@ come from the repository secrets `ANDROID_KEYSTORE_BASE64`, `JCAS_KEYSTORE_PASSW
 `JCAS_KEY_ALIAS` and `JCAS_KEY_PASSWORD`. The workflow refuses an APK whose certificate
 SHA-256 is not `b5d381d8…d62846fd`.
 
-Tests: `gradle :app:testDebugUnitTest` (downloader tests against a real HTTP server, and
-Robolectric UI tests for the TV/phone/tablet flows). Add `-PuiShots` to save UI
+Tests: `gradle :app:testDebugUnitTest` (downloader tests against a real HTTP server, URL tests, and
+Robolectric UI tests for the TV/phone/tablet flows). `-PsiteTest=<truststore.jks>` runs `SiteContractTest`
+instead: the app's catalogue and download code against a test copy of the website at `Catalog.BASE`. Add `-PuiShots` to save UI
 screenshots to `app/build/ui-screens/`.
 
 ## Website (`web/`)
 
-Upload the contents of `web/` to `public_html/apps1/` **without** touching the existing
-`storage/` data: `apps.json`, `password.txt`, APKs and logos are kept and keep working.
+The store is served from `public_html/jcappstore/`. To move an existing `apps1` install
+(the data stays in `storage/` and is kept), see `docs/HOSTINGER-STEP-BY-STEP.md`: rename
+`apps1` to `jcappstore`, extract the website ZIP, then extract the `apps1` forwarder.
 
 - `index.php` is the front controller. `inc/` holds the code (not web-accessible) and
   `assets/` the CSS/JS/icons.

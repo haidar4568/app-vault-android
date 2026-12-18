@@ -12,7 +12,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     try {
         if (!csrf_ok($_POST['csrf'] ?? null)) throw new RuntimeException('Your session expired. Please try again.');
         $action = (string)($_POST['action'] ?? '');
-        if ($action === 'setup' && !is_file(JC_PASS)) {
+        if ($action === 'setup' && legacy_storage_pending()) {
+            throw new RuntimeException('Move the storage folder from apps1 first.');
+        } elseif ($action === 'setup' && !is_file(JC_PASS)) {
             $pw = (string)($_POST['password'] ?? '');
             if (strlen($pw) < 12) throw new RuntimeException('Use at least 12 characters.');
             if (!hash_equals($pw, (string)($_POST['password2'] ?? ''))) throw new RuntimeException('The passwords do not match.');
@@ -90,7 +92,17 @@ if ($ok) {
 <?php if ($ok): ?><script src="assets/admin.js?v=<?= $v ?>" defer></script><?php endif; ?>
 </head>
 <body class="adm">
-<?php if (!$ok): $setup = !is_file(JC_PASS); ?>
+<?php if (!$ok && legacy_storage_pending()): ?>
+<main class="login">
+  <div class="login-card">
+    <img class="login-logo" src="assets/logo-mark.svg?v=<?= $v ?>" alt="" width="64" height="64">
+    <h1>JC <b>App Store</b></h1>
+    <p class="sub">Your apps and password are still in the old <b>apps1</b> folder.</p>
+    <p class="alert" role="alert">Finish the move first: in Hostinger File Manager, delete this new <b>jcappstore</b> folder, rename <b>apps1</b> to <b>jcappstore</b>, then extract the website ZIP again. Nothing in apps1 has been changed.</p>
+    <a class="back" href="./">← Back to store</a>
+  </div>
+</main>
+<?php elseif (!$ok): $setup = !is_file(JC_PASS); ?>
 <main class="login">
   <form class="login-card" method="post" autocomplete="on">
     <img class="login-logo" src="assets/logo-mark.svg?v=<?= $v ?>" alt="" width="64" height="64">

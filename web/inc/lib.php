@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 
-const JC_VERSION = '2.0.0';
+const JC_VERSION = '2.0.1';
 const JC_BRAND = 'JC App Store';
 const JC_FILE_RE = '/^[a-f0-9]{24}-[a-f0-9]{10}\.(apk|png|jpe?g|webp)$/';
 const JC_ID_RE = '/^[a-f0-9]{24}$/';
@@ -446,4 +446,14 @@ function asset_version(): string {
         if (is_file($p)) $t = max($t, (int)filemtime($p));
     }
     return JC_VERSION . '.' . base_convert((string)$t, 10, 36);
+}
+
+/**
+ * True while this copy has no administrator password but the previous store folder (public_html/apps1) still holds
+ * the real data. Setup is then refused, so nobody can claim a fresh admin account before storage/ is moved here.
+ */
+function legacy_storage_pending(): bool {
+    if (is_file(JC_PASS)) return false;
+    $old = dirname(JC_ROOT) . '/apps1/storage/password.txt';
+    return basename(JC_ROOT) !== 'apps1' && @is_file($old);
 }

@@ -23,7 +23,9 @@ import java.util.List;
 /** Store catalogue: one small JSON document, cached on disk and revalidated with ETag (usually a 304). */
 final class Catalog {
 
-    static final String BASE = "https://jclicktv.com/apps1/";
+    static final String BASE = "https://jclicktv.com/jcappstore/";
+    /** Previous store folder (until 2.0.0). Saved links that still point there are moved to BASE. */
+    static final String LEGACY_PATH = "/apps1/";
     static final String API = BASE + "?api=apps";
 
     static final class App {
@@ -75,6 +77,10 @@ final class Catalog {
             String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
             if (!"https".equals(u.getProtocol())) return null;
             if (!host.equals("jclicktv.com") && !host.equals("www.jclicktv.com")) return null;
+            if (u.getPath().startsWith(LEGACY_PATH)) {   // e.g. a download that was paused before the store moved
+                String rest = u.toString().substring(u.toString().indexOf(LEGACY_PATH) + LEGACY_PATH.length());
+                return BASE + rest;
+            }
             return u.toString();
         } catch (IOException e) {
             return null;

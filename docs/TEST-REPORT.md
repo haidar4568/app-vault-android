@@ -1,7 +1,54 @@
-# JC App Store 2.0 — build and test report
+# JC App Store — build and test report
 
 Date: 17 December 2026. Everything below was actually run. Nothing was tested on a
 physical TV, phone or emulator; see "Not tested" at the end.
+
+## 2.0.1: store moved to https://jclicktv.com/jcappstore/ (18 December 2026)
+
+**Setup.** The local test server answered as `https://jclicktv.com` itself, using a hosts-file
+entry and a locally trusted certificate. So every test below used the exact production
+addresses, `https://jclicktv.com/jcappstore/` and `https://jclicktv.com/apps1/`, but served
+from the test machine. **The live Hostinger site was not contacted or changed.**
+
+The start was a copy of the **original live site**: the old App Vault code in `apps1/`, with
+an admin password and two apps created through its own admin. The migration then followed
+the guide exactly: rename `apps1` → `jcappstore`, extract
+`JC-App-Store-website-2.0.1.zip`, extract `JC-App-Store-apps1-redirect.zip`.
+
+| Check | Result |
+|---|---|
+| APKs, logos, `apps.json`, `password.txt` after the move | **byte-identical** (SHA-256) |
+| Old admin password at `https://jclicktv.com/jcappstore/?admin` | PASS |
+| Private files under `/jcappstore/storage/` (`password.txt`, `apps.json`, `backups/`) and `/jcappstore/inc/` | 403 |
+| Catalogue `?api=apps`: links are relative (`storage/…`), so they work in the new folder | PASS |
+| Wrong order (new ZIP extracted before renaming) | old site untouched; new admin refuses to create a password and explains the fix |
+| `/apps1/`, `?tv=1`, `?admin`, `?api=apps`, `?download=<id>`, `storage/<file>.apk` | 302 → same path and query under `/jcappstore/` |
+| `POST /apps1/?api=hit` | 307 (method kept) → 204, counted |
+| `http://jclicktv.com/apps1/?tv=1` | 1 hop to `https://jclicktv.com/jcappstore/?tv=1` |
+| Old direct APK link, followed | 200, byte-identical; with Range → 206 |
+| Admin browser suite at the new URL (upload 250 MB with drops + reload, detection, replace, delete, CSRF/session) | **26/26 PASS** |
+| Storefront browser suite at the new URL (TV D-pad, phone, tablet, desktop, downloads) | **26/26 PASS** |
+
+**Android 2.0.1** (versionCode 3):
+
+| Check | Result |
+|---|---|
+| URLs compiled into the release APK | only `https://jclicktv.com/jcappstore/`, `…/?api=apps`, `…/?api=hit` |
+| `CatalogUrlTest` (new base, relative links, `/apps1/` links mapped to `/jcappstore/`, a 2.0.0 paused download restored with the new address, untrusted links rejected) | 5/5 PASS |
+| `SiteContractTest`: the app's real `Catalog` and `HttpDownloader` code against `https://jclicktv.com/jcappstore/` | PASS. Server log: catalogue 200 → refresh **304** → APK 200 (byte-identical) → resume **206** → old `/apps1/` APK link 302 → 200 (identical) → `POST ?api=hit` 204 (counted once) |
+| `HttpDownloaderTest` / Robolectric `StoreUiTest` | 10/10 / 5/5 PASS |
+| Lint (release) | 0 errors |
+| Signature | v1 + v2 + v3, certificate SHA-256 `b5d381d8…d62846fd` (**unchanged**) |
+| Badging | `com.jclicktv.appvault` (unchanged), versionCode 3, versionName 2.0.1 |
+
+**Installation:** the handoff to Android's package installer cannot run without a real
+device or emulator, so it was **not tested**. It is unchanged from 2.0.0. Please check it on
+your TV (list below). Because the package and certificate are unchanged, 2.0.1 installs as an
+update over 2.0.0.
+
+---
+
+# 2.0.0 results
 
 ## Test environment
 
@@ -115,7 +162,7 @@ Ready/Failed. The grid is now also the default focus target, for boxes that star
 | Release APK size | 468 KB, no third-party libraries |
 | `lintRelease` | 0 errors (cosmetic warnings only) |
 | Signature (apksigner) | v1 + v2 + v3, 1 signer, SHA-256 `b5d381d8…d62846fd` |
-| aapt2 badging | `com.jclicktv.appvault`, versionCode 2, versionName 2.0.0, minSdk 23, targetSdk 34, label "JC App Store", launcher + **leanback launcher**, TV banner, leanback and touchscreen not required (phones and TVs) |
+| aapt2 badging (2.0.0) | `com.jclicktv.appvault`, versionCode 2, versionName 2.0.0, minSdk 23, targetSdk 34, label "JC App Store", launcher + **leanback launcher**, TV banner, leanback and touchscreen not required (phones and TVs) |
 | Downloader unit tests (real HTTP server) | **10/10 PASS**: full download, resume after 2 connection drops, pause/resume, If-Range mismatch → restart, server ignoring Range, already-complete (416), 404, unreachable server, prompt cancel, Content-Range parsing |
 | Robolectric UI tests (TV D-pad flow, initial focus, edges, top bar, OK opens the download screen with a button focused, focus held inside dialogs, Back asks before cancelling, Install button focused when ready, error + Try again, focus restored to the same app, search, phone 2 columns, tablet ≥ 6, single app not stretched) | **5/5 PASS**, with screenshots of every state in `screenshots/android-app/`. These are rendered by Robolectric's native graphics on a simulated 1080p TV, phone and tablet, not on a device. In them, the 'Storage is low (1 KB free)' line and the 'Offline' badge are simulator artefacts (no storage or network in the test sandbox). |
 
@@ -132,7 +179,7 @@ signed locally with the same key and the same Gradle configuration.
 No emulator could run here (no hardware virtualisation), and no physical device was
 available. Please check the following on a real Android TV/Google TV box and a phone:
 
-1. Uninstall App Vault 1.0, install `JC-App-Store-2.0.0.apk`; launcher icon and the TV
+1. Uninstall App Vault 1.0 (if present), install `JC-App-Store-2.0.1.apk`; launcher icon and the TV
    banner appear on the TV home screen.
 2. Cold start: the app list appears immediately (from cache on the second launch).
 3. Remote: Up/Down/Left/Right/OK/Back, the gold focus ring, auto-scroll, the search button.
@@ -147,3 +194,6 @@ available. Please check the following on a real Android TV/Google TV box and a p
    download notification.
 10. On Hostinger: the admin **Server check** says "All good", and a real large upload
     completes.
+11. After the move: `https://jclicktv.com/jcappstore/` shows all your apps, the old
+    `https://jclicktv.com/apps1/?tv=1` jumps to the new store, and installing 2.0.1 over 2.0.0
+    keeps the app's settings (no uninstall needed).

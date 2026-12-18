@@ -561,7 +561,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
                 dlName.setText(getString(R.string.app_name));
                 dlSub.setText("Version " + BuildConfig.VERSION_NAME);
                 dlProgress.setVisibility(View.GONE);
-                message("Apps for Android TV, Google TV and Android phones.\njclicktv.com/apps1");
+                message("Apps for Android TV, Google TV and Android phones.\njclicktv.com/jcappstore");
                 buttons("Close", null);
                 break;
             default:
