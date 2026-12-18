@@ -27,6 +27,8 @@ final class Catalog {
     /** Previous store folder (until 2.0.0). Saved links that still point there are moved to BASE. */
     static final String LEGACY_PATH = "/apps1/";
     static final String API = BASE + "?api=apps";
+    /** Catalogue address actually requested; tests point it elsewhere so they never touch the live site. */
+    static volatile String apiUrl = API;
 
     static final class App {
         String id, name, version, pkg, apkUrl, logoUrl, fileName;
@@ -114,7 +116,7 @@ final class Catalog {
         Result r = new Result();
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(API).openConnection();
+            c = (HttpURLConnection) new URL(apiUrl).openConnection();
             c.setConnectTimeout(10_000);
             c.setReadTimeout(15_000);
             c.setRequestProperty("User-Agent", userAgent);

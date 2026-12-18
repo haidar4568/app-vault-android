@@ -37,6 +37,7 @@ public class SiteContractTest {
     public void setUp() {
         assumeTrue("site test not enabled", Boolean.getBoolean("jcas.site"));
         app = RuntimeEnvironment.getApplication();
+        Catalog.apiUrl = Catalog.API;
         String w = System.getProperty("jcas.webroot");
         webroot = w == null ? null : new File(w);
     }

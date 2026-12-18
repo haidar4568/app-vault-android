@@ -63,6 +63,8 @@ public class StoreUiTest {
     private MainActivity activity;
 
     @Before public void seed() throws Exception {
+        // Hermetic: the store refresh must fail fast (offline path) instead of reaching the real website.
+        Catalog.apiUrl = "http://127.0.0.1:9/no-network-in-tests";
         app = RuntimeEnvironment.getApplication();
         Field f = Downloads.class.getDeclaredField("instance");
         f.setAccessible(true);
