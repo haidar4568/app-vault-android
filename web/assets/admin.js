@@ -442,11 +442,14 @@
     list.textContent = '';
     const shown = apps.filter(a => !term || (a.name + ' ' + a.package).toLowerCase().includes(term));
     for (const a of shown) {
-      const row = el('article', 'row');
+      const row = el('article', 'row' + (a.published ? '' : ' draft'));
+      row.dataset.id = a.id;
       if (a.logo) { const i = el('img', 'lg'); i.src = a.logo; i.alt = ''; i.loading = 'lazy'; row.append(i); }
       else row.append(el('div', 'lg ph', (a.name || '?').charAt(0).toUpperCase()));
       const info = el('div', 'info');
-      info.append(el('div', 't', a.name));
+      const t = el('div', 't', a.name);
+      t.append(a.published ? el('span', 'chip live', 'Live') : el('span', 'chip draft', 'Draft'));
+      info.append(t);
       const s = el('div', 's');
       if (a.version) s.append(el('span', '', /^v/i.test(a.version) ? a.version : 'v' + a.version));
       s.append(a.missing ? el('span', 'miss', 'APK file missing') : el('span', '', fmtBytes(a.size)));
@@ -456,9 +459,14 @@
       info.append(s);
       row.append(info);
       const acts = el('div', 'acts');
+      const pb = el('button', a.published ? 'btn ghost sm' : 'btn gold sm', a.published ? 'Unpublish' : 'Publish'); pb.type = 'button';
+      pb.dataset.act = 'publish';
+      pb.title = a.published ? 'Hide from the store and the apps (nothing is deleted)' : 'Show in the store and the apps now';
+      pb.onclick = () => togglePublish(a, pb);
+      if (a.missing && !a.published) pb.disabled = true;
       const eb = el('button', 'btn ghost sm', 'Edit'); eb.type = 'button'; eb.onclick = () => Editor.open(a);
       const db = el('button', 'btn ghost sm', 'Delete'); db.type = 'button'; db.onclick = () => remove(a);
-      acts.append(eb, db);
+      acts.append(pb, eb, db);
       row.append(acts);
       list.append(row);
     }
@@ -478,6 +486,16 @@
     return new Promise(r => d.addEventListener('close', () => r(d.returnValue === 'yes'), { once: true }));
   }
 
+  async function togglePublish(a, btn) {
+    btn.disabled = true;
+    btn.textContent = a.published ? 'Unpublishing…' : 'Publishing…';
+    try {
+      const r = await api('publish', { json: { id: a.id, on: !a.published } });
+      Object.assign(a, r.app);
+      render();
+    } catch (e) { alert(e.message); render(); }
+  }
+
   async function remove(a) {
     if (!(await ask('Delete ' + a.name + '?', 'The app is removed from the store immediately. Its files are deleted from storage after 6 hours (so downloads already in progress can finish).'))) return;
     try {
@@ -492,7 +510,18 @@
    * ===================================================================== */
   const Editor = (() => {
     const d = $('#editor'), form = $('#ed-form');
-    const f = { name: $('#f-name'), version: $('#f-version'), vcode: $('#f-vcode'), pkg: $('#f-package') };
+    const f = { name: $('#f-name'), version: $('#f-version'), vcode: $('#f-vcode'), pkg: $('#f-package'), art: $('#f-art'), pub: $('#f-pub') };
+    const KIND = {
+      tile: 'Padding removed — the picture fills the rounded tile.',
+      floating: 'Logo centred with an even margin; black padding trimmed.',
+      full: 'Fills the tile as uploaded.',
+      'full-fit': 'Not square: shown whole, nothing cut off.',
+      fit: 'Whole logo shown with a margin.',
+      original: 'Shown exactly as uploaded.',
+    };
+    const note = m => { $('#art-note').textContent = m || ''; };
+    const saveLabel = () => !f.pub.checked ? 'Save draft' : (cur && cur.published ? 'Publish update' : 'Publish app');
+    let logoUrl = null, previewSeq = 0;
     const up = $('#up'), err = $('#ed-error'), hint = $('#ed-hint'), save = $('#ed-save');
     let cur = null, uploader = null, uploadToken = null, iconBlob = null, detectedIcon = null, pendingSave = false, saving = false;
 
@@ -503,24 +532,54 @@
       form.reset(); up.hidden = true; up.className = 'up'; err.hidden = true; hint.textContent = '';
       $('#drop-apk').classList.remove('has');
       setLogo(null);
-      save.disabled = false; save.textContent = 'Save app';
+      f.art.value = 'auto'; f.pub.checked = true; note('');
+      save.disabled = false; save.textContent = saveLabel();
     }
     function setLogo(src) {
       const img = $('#logo-img');
+      if (logoUrl && logoUrl !== src) { URL.revokeObjectURL(logoUrl); logoUrl = null; }
+      if (src && src.startsWith('blob:')) logoUrl = src;
       if (src) { img.src = src; img.hidden = false; $('#logo-ph').hidden = true; }
       else { img.removeAttribute('src'); img.hidden = true; $('#logo-ph').hidden = false; }
     }
     function showError(m) { err.textContent = m; err.hidden = !m; }
 
+    /** Asks the server to process the image exactly as the store will show it (nothing is saved). */
+    async function preview() {
+      const seq = ++previewSeq;
+      const fd = new FormData();
+      fd.append('art', f.art.value);
+      if (iconBlob) fd.append('image', iconBlob, iconBlob.name || 'icon.png');
+      else if (cur && cur.logoOriginal) fd.append('id', cur.id);
+      else { note(''); return; }
+      note('Preparing preview…');
+      try {
+        const r = await fetch('?api=art_preview', { method: 'POST', headers: { 'X-CSRF': CSRF }, body: fd, credentials: 'same-origin', cache: 'no-store' });
+        if (seq !== previewSeq) return;
+        if (!r.ok) { let m = 'Preview unavailable.'; try { m = (await r.json()).error || m; } catch (_) {} note(m); return; }
+        const kind = r.headers.get('X-Art-Kind') || '';
+        const b = await r.blob();
+        if (seq !== previewSeq) return;
+        setLogo(URL.createObjectURL(b));
+        note('Preview · ' + (KIND[kind] || ''));
+      } catch (e) { if (seq === previewSeq) note('Preview unavailable: ' + e.message); }
+    }
+    f.art.addEventListener('change', preview);
+    f.pub.addEventListener('change', () => { if (!saving && !pendingSave) save.textContent = saveLabel(); });
+
     function open(app) {
       reset();
       cur = app || null;
+      save.textContent = saveLabel();
       $('#ed-title').textContent = app ? 'Edit ' + app.name : 'Upload app';
       $('#drop-title').textContent = app ? 'Replace APK (optional)' : 'Drop APK here or click to choose';
       $('#drop-sub').textContent = app ? (app.missing ? 'The current APK file is missing — upload a new one' : 'Current: ' + fmtBytes(app.size) + ' · stays available until the new upload is validated') : 'Package name, version and icon are detected automatically';
       if (app) {
         f.name.value = app.name; f.version.value = app.version || ''; f.vcode.value = app.versionCode || ''; f.pkg.value = app.package || '';
+        f.art.value = app.art || 'auto'; f.pub.checked = !!app.published;
+        save.textContent = saveLabel();
         setLogo(app.logo || null);
+        if (app.logo) note('As shown in the store · ' + (f.art.selectedOptions[0] || {}).textContent);
         if (!app.missing && (!app.package || !app.versionCode)) {
           hint.textContent = '';
           const b = el('button', 'btn ghost sm', 'Detect details from current APK'); b.type = 'button';
@@ -552,10 +611,10 @@
         detectedIcon = info.icon;
         const url = URL.createObjectURL(info.icon);
         // Never silently replace a logo the administrator already chose.
-        if (!cur || !cur.logo) { iconBlob = info.icon; setLogo(url); }
+        if (!cur || !cur.logo) { iconBlob = info.icon; setLogo(url); preview(); }
         else {
           const b = el('button', 'btn ghost sm', 'Use icon from APK'); b.type = 'button';
-          b.onclick = () => { iconBlob = detectedIcon; setLogo(url); b.remove(); };
+          b.onclick = () => { iconBlob = detectedIcon; setLogo(url); preview(); b.remove(); };
           hint.append(' ', b);
         }
       }
@@ -600,14 +659,14 @@
       else if (u.state === 'uploading') st.textContent = u.resumed ? 'Resumed previous upload' : 'Uploading';
       else if (u.state === 'retrying') st.textContent = u.note;
       else if (u.state === 'done') { st.textContent = 'Upload complete'; up.className = 'up done'; $('#up-cancel').hidden = true; $('#up-pct').textContent = '100%'; $('#up-fill').style.width = '100%'; }
-      else if (u.state === 'error') { st.textContent = u.error; up.className = 'up err'; $('#up-retry').hidden = false; if (pendingSave) { pendingSave = false; save.disabled = false; save.textContent = 'Save app'; } }
+      else if (u.state === 'error') { st.textContent = u.error; up.className = 'up err'; $('#up-retry').hidden = false; if (pendingSave) { pendingSave = false; save.disabled = false; save.textContent = saveLabel(); } }
     }
 
     $('#up-retry').onclick = () => { up.className = 'up'; $('#up-retry').hidden = true; uploader.start(); };
     $('#up-cancel').onclick = () => {
       if (uploader) uploader.cancel();
       uploader = null; uploadToken = null; up.hidden = true; pendingSave = false;
-      save.disabled = false; save.textContent = 'Save app';
+      save.disabled = false; save.textContent = saveLabel();
       $('#drop-apk').classList.remove('has');
       $('#drop-title').textContent = cur ? 'Replace APK (optional)' : 'Drop APK here or click to choose';
       $('#drop-sub').textContent = 'Upload cancelled';
@@ -632,14 +691,15 @@
       fd.append('version', f.version.value.trim());
       fd.append('versionCode', f.vcode.value.trim());
       fd.append('package', f.pkg.value.trim());
+      fd.append('art', f.art.value);
+      fd.append('published', f.pub.checked ? '1' : '0');
       if (uploadToken) fd.append('upload', uploadToken);
       if (iconBlob) fd.append('icon', iconBlob, iconBlob.name || 'icon.png');
       try {
         const r = await api('save', { form: fd });
         const a = r.app;
         const old = cur && apps.find(x => x.id === cur.id);
-        const merged = { id: a.id, name: a.name, version: a.version, versionCode: a.versionCode || '', package: a.package, size: a.size, missing: false, apk: a.apk, logo: a.logo || '', downloads: old ? old.downloads : 0, updated: a.updated };
-        if (old) apps[apps.indexOf(old)] = merged; else apps.unshift(merged);
+        if (old) apps[apps.indexOf(old)] = a; else apps.unshift(a);
         uploader = null;
         d.close();
         render();
@@ -647,7 +707,7 @@
         showError(e.message);
         if (/expired|upload it again/i.test(e.message)) { uploadToken = null; uploader = null; up.hidden = true; }
       } finally {
-        saving = false; pendingSave = false; save.disabled = false; save.textContent = 'Save app';
+        saving = false; pendingSave = false; save.disabled = false; save.textContent = saveLabel();
       }
     }
 
@@ -675,7 +735,7 @@
     dropzone($('#logo-pick'), $('#f-logo'), file => {
       if (!file) return;
       if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { showError('Logos must be PNG, JPEG or WebP.'); return; }
-      showError(''); iconBlob = file; setLogo(URL.createObjectURL(file));
+      showError(''); iconBlob = file; setLogo(URL.createObjectURL(file)); preview();
     });
     return { open };
   })();

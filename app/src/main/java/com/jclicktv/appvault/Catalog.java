@@ -20,7 +20,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Store catalogue: one small JSON document, cached on disk and revalidated with ETag (usually a 304). */
+/**
+ * Store catalogue: one small JSON document, cached on disk and revalidated with ETag (usually a 304 of a few hundred
+ * bytes). Refreshes are cheap enough to run every minute while the store is on screen.
+ */
 final class Catalog {
 
     static final String BASE = "https://jclicktv.com/jcappstore/";
@@ -66,6 +69,7 @@ final class Catalog {
     }
 
     static final class Result {
+        /** Fresh list, or null when nothing changed or the request failed. */
         List<App> apps;
         boolean fromNetwork, notModified;
         String error;
@@ -103,24 +107,40 @@ final class Catalog {
 
     /** Instant: last good catalogue from disk (or null). */
     List<App> cached() {
-        if (!cacheFile.exists()) return null;
-        try (InputStream in = new FileInputStream(cacheFile)) {
-            return parse(new String(readAll(in), StandardCharsets.UTF_8));
-        } catch (IOException | JSONException e) {
+        String body = cachedBody();
+        if (body == null) return null;
+        try {
+            return parse(body);
+        } catch (JSONException e) {
             return null;
         }
     }
 
-    /** Network refresh. Runs on a background thread. */
-    Result fetch(String userAgent) {
+    private String cachedBody() {
+        if (!cacheFile.exists()) return null;
+        try (InputStream in = new FileInputStream(cacheFile)) {
+            return new String(readAll(in), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Network refresh (background thread). Always asks the server — never an HTTP cache — but sends the ETag of the
+     * saved copy, so an unchanged store costs a 304. A 200 whose body equals the saved copy is reported as not
+     * modified too, so the screen is never redrawn for nothing. Calls are serialised: one request at a time.
+     */
+    synchronized Result fetch(String userAgent) {
         Result r = new Result();
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(apiUrl).openConnection();
             c.setConnectTimeout(10_000);
             c.setReadTimeout(15_000);
+            c.setUseCaches(false);
             c.setRequestProperty("User-Agent", userAgent);
             c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("Cache-Control", "no-cache");
             String etag = prefs.getString("etag", null);
             if (etag != null && cacheFile.exists()) c.setRequestProperty("If-None-Match", etag);
             int code = c.getResponseCode();
@@ -142,12 +162,19 @@ final class Catalog {
                 r.error = "The store website needs to be updated to JC App Store 2.0.";
                 return r;
             }
+            String etagNow = c.getHeaderField("ETag");
+            if (body.equals(cachedBody())) {
+                r.notModified = true;
+                r.fromNetwork = true;
+                prefs.edit().putString("etag", etagNow).putLong("fetched", System.currentTimeMillis()).apply();
+                return r;
+            }
             File tmp = new File(cacheFile.getPath() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(body.getBytes(StandardCharsets.UTF_8));
             }
             if (!tmp.renameTo(cacheFile)) tmp.delete();
-            prefs.edit().putString("etag", c.getHeaderField("ETag")).putLong("fetched", System.currentTimeMillis()).apply();
+            prefs.edit().putString("etag", etagNow).putLong("fetched", System.currentTimeMillis()).apply();
             r.apps = apps;
             r.fromNetwork = true;
         } catch (IOException e) {
@@ -161,8 +188,12 @@ final class Catalog {
     static List<App> parse(String json) throws JSONException {
         JSONArray arr = new JSONObject(json).getJSONArray("apps");
         List<App> out = new ArrayList<>(arr.length());
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < arr.length(); i++) {
-            try { out.add(App.fromJson(arr.getJSONObject(i))); } catch (JSONException ignored) { }
+            try {
+                App a = App.fromJson(arr.getJSONObject(i));
+                if (seen.add(a.id)) out.add(a);   // never show the same app twice
+            } catch (JSONException ignored) { }
         }
         return out;
     }

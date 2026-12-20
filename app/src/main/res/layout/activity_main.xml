@@ -71,6 +71,19 @@
                 android:visibility="gone"/>
 
             <ImageView
+                android:id="@+id/btn_refresh"
+                android:layout_width="@dimen/bar_btn"
+                android:layout_height="@dimen/bar_btn"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/btn_icon"
+                android:clickable="true"
+                android:contentDescription="@string/refresh"
+                android:focusable="true"
+                android:nextFocusDown="@+id/grid"
+                android:padding="11dp"
+                android:src="@drawable/ic_refresh"/>
+
+            <ImageView
                 android:id="@+id/btn_search"
                 android:layout_width="@dimen/bar_btn"
                 android:layout_height="@dimen/bar_btn"

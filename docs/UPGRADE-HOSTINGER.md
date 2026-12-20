@@ -1,4 +1,4 @@
-# JC App Store 2.0.1 — Hostinger move, upgrade, backup and rollback (reference)
+# JC App Store 2.1.0 — Hostinger upgrade, move, backup and rollback (reference)
 
 For the click-by-click version, see **HOSTINGER-STEP-BY-STEP.md**.
 
@@ -14,11 +14,12 @@ For the click-by-click version, see **HOSTINGER-STEP-BY-STEP.md**.
 
 ```
 public_html/
-├── jcappstore/                ← JC-App-Store-website-2.0.1.zip (code) + your data
+├── jcappstore/                ← JC-App-Store-website-2.1.0.zip (code) + your data
 │   ├── index.php  .htaccess
 │   ├── inc/                   code (blocked from the web)
 │   ├── assets/                CSS, JS, icons
 │   └── storage/               YOUR DATA: APKs, logos, apps.json, password.txt, stats.json, backups/
+│                              2.1 adds: logo display files (*.webp/png), art.json (private)
 └── apps1/                     ← JC-App-Store-apps1-redirect.zip (forwarder only)
     ├── .htaccess              302/307 → https://jclicktv.com/jcappstore/<same path and query>
     └── index.php              same, for servers without mod_rewrite
@@ -27,6 +28,30 @@ public_html/
 The website code works in any folder: it uses only relative links, and the admin session
 cookie is scoped to the folder it runs in. Only the Android app has the address built in
 (`Catalog.BASE`).
+
+## What 2.1 changes on the server
+
+- **Program files only.** Extracting the 2.1.0 ZIP over `jcappstore/` replaces `index.php`,
+  `inc/`, `assets/` and `storage/.htaccess` (unchanged rules). It adds `inc/art.php`.
+- **Catalogue entries** (`storage/apps.json`) get two optional fields when an app is saved:
+  `published` (true/false) and `art` (`auto`, `fill`, `fit` or `original`), plus
+  `publishedAt`. An entry without `published` counts as published, so every existing app
+  stays visible.
+- **Logos.** The uploaded original is never changed (2.1 also stops shrinking new uploads).
+  For each logo the server makes one display copy, `<app id>-<10 hex>.webp` (lossless WebP;
+  PNG if WebP is unavailable), at most 512 px, on first use. `storage/art.json` remembers
+  which copy belongs to which logo. Both are made with PHP GD, which Hostinger includes; without
+  GD the original logo is shown, exactly as in 2.0.1. Replaced or deleted logos and their
+  display copies go to the same 6-hour trash as APKs.
+- **Catalogue API** (`?api=apps`). The JSON format is unchanged, so 2.0.x apps keep working.
+  The ETag is now a hash of the exact response, and the server ignores the `-gzip` suffix and
+  the `W/` prefix that compression layers add. Unchanged stores therefore always answer
+  `304 Not Modified`, which takes a few hundred bytes. `updated` is the newest published
+  change, so saving a draft does not make clients reload anything.
+- **New admin endpoints** (session plus CSRF, like the others): `?api=publish` and
+  `?api=art_preview` (returns a PNG, stores nothing).
+- Without the `direct` setting (PHP fallback), logo links are `?logo=<id>&v=<file id>`.
+  The link changes whenever the logo changes, because apps cache logos forever by address.
 
 ## How data is preserved
 
@@ -82,7 +107,14 @@ than 80 % of these limits (at most 16 MB per chunk).
 - `https://jclicktv.com/apps1/` jumps to `/jcappstore/`.
 - **Admin → Server check** shows **All good · Direct downloads with resume**.
 
-## Android app 2.0.1
+## Android app 2.1.0
+
+- **2.0.x → 2.1.0:** installs as a normal update (same package `com.jclicktv.appvault`,
+  same certificate `b5d381d8…d62846fd`, versionCode 4).
+- The app works with a 2.0.1 website too. Live refresh works with both; the new artwork and
+  drafts need the 2.1.0 website.
+
+## Android app 2.0.1 (the move)
 
 - Upgrade the website first: 2.0.1 only talks to `/jcappstore/`.
 - **App Vault 1.0 → 2.0.1:** uninstall App Vault once. It was signed with a temporary key
@@ -90,7 +122,13 @@ than 80 % of these limits (at most 16 MB per chunk).
 - **JC App Store 2.0.0 → 2.0.1:** installs as a normal update (same package
   `com.jclicktv.appvault`, same certificate `b5d381d8…d62846fd`).
 
-## Rollback
+## Rollback of 2.1 → 2.0.1
+
+Extract your backup ZIP (or `JC-App-Store-website-2.0.1.zip`) over `jcappstore/` with
+**Replace**. 2.0.1 ignores the new fields: drafts become visible again, and the original
+logos are shown. Display copies and `art.json` can stay; they are harmless.
+
+## Rollback of the move
 
 1. Delete the small `apps1` forwarding folder.
 2. Rename `jcappstore` back to `apps1`.

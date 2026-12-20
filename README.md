@@ -10,6 +10,7 @@ still `com.jclicktv.appvault`.
 |---|---|
 | `app/` | Native Android app: framework classes only, no AndroidX, minSdk 23 / targetSdk 34 |
 | `web/` | Website for Hostinger shared hosting (PHP 8.1+, no database), served from `public_html/jcappstore/` |
+| `web-tests/` | PHP tests for the logo artwork processing (`php web-tests/art_test.php`) |
 | `web-legacy-apps1/` | Forwarder for the previous address `public_html/apps1/` → `/jcappstore/` (302/307, path and query kept) |
 | `docs/` | Hostinger move/upgrade guides, signing and GitHub secrets guides, test report |
 | `branding/` | JC logo sources (`mark.svg`), TV banner and the generator script for all icon sizes |
@@ -21,8 +22,11 @@ still `com.jclicktv.appvault`.
   more on tablets. Full D-pad support with a gold focus ring, and focus memory across
   dialogs and app restarts.
 - The catalogue comes from `?api=apps`. It is cached on disk, so the list appears
-  immediately even when offline, and refreshed with ETag/304. Logos go through a
-  memory + disk cache, downsampled for low-RAM boxes.
+  immediately even when offline, and refreshed with ETag/304: when the app opens, when it
+  comes back to the foreground, every minute while it is on screen (never in the background),
+  and with the gold **Refresh** button in the top bar. New, changed and unpublished apps
+  update in place; the selected app keeps focus and a running download is never touched.
+  Logos go through a memory + disk cache, downsampled for low-RAM boxes.
 - Its own resumable downloader (HTTP Range + If-Range, automatic retry with back-off,
   pause/resume, cancel), running in a foreground service. The progress screen shows
   %, MB, speed and time left.
@@ -62,3 +66,12 @@ The store is served from `public_html/jcappstore/`. To move an existing `apps1` 
   resumable uploads that work within shared-hosting PHP limits. The browser reads the
   package, version and icon from the APK. A replacement APK only goes live after
   server-side validation. Every catalogue change is backed up to `storage/backups/`.
+- Apps can be **published** or kept as **drafts**. Only published apps reach `?api=apps`
+  and the store page. Open store pages and apps pick up changes on their own.
+- **Artwork** (`inc/art.php`): the original logo is kept, and a square display copy (≤512 px,
+  lossless WebP) is made for the rounded tile. Black or transparent padding around a solid
+  picture is removed so it fills the tile. Logos on a black background get an even margin.
+  Nothing is stretched, and a picture is only cut by at most ~4 % per side. The admin
+  previews the result before saving.
+- Push notifications: see `docs/PUSH-NOTIFICATIONS.md` (evaluated, not enabled: it needs a
+  Firebase project).

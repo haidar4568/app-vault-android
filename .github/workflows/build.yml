@@ -41,6 +41,14 @@ jobs:
             "$MANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
           fi
 
+      - name: Website checks (PHP syntax + artwork tests)
+        shell: bash
+        run: |
+          php -v | head -1
+          php -m | grep -qix gd || { sudo apt-get update -q && sudo apt-get install -y -q php-gd; }
+          for f in web/index.php web/inc/*.php web-legacy-apps1/index.php; do php -l "$f"; done
+          php web-tests/art_test.php
+
       - name: Unit and UI tests (downloader + Robolectric TV/phone UI)
         run: gradle :app:testDebugUnitTest -PuiShots
 

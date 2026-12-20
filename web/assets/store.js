@@ -1,4 +1,5 @@
-/* JC App Store — storefront: instant search, TV remote (D-pad) navigation, focus memory, download stats. */
+/* JC App Store — storefront: instant search, TV remote (D-pad) navigation, focus memory, download stats,
+ * live catalogue updates (cheap ETag revalidation; the grid is swapped in place, search and focus are kept). */
 (() => {
   'use strict';
   const grid = document.getElementById('grid');
@@ -7,12 +8,12 @@
   const body = document.body;
   const tv = body.classList.contains('tv') || /Android TV|GoogleTV|Google TV|SmartTV|AFT[A-Z]|BRAVIA|AndroidTV|\bTV\b/i.test(navigator.userAgent);
   if (tv) body.classList.add('tv');
-  const cards = Array.from(grid.querySelectorAll('.card'));
+  let cards = Array.from(grid.querySelectorAll('.card'));
   const KEY = 'jcas.focus';
 
   /* ---------- search (in-memory, no network) ---------- */
-  const emptyText = empty.textContent;
-  q.addEventListener('input', () => {
+  q.addEventListener('input', filter);
+  function filter() {
     const term = q.value.trim().toLowerCase();
     let shown = 0;
     for (const c of cards) {
@@ -20,9 +21,9 @@
       c.hidden = !hit;
       if (hit) shown++;
     }
-    empty.textContent = cards.length ? 'No apps match your search.' : emptyText;
+    empty.textContent = cards.length ? 'No apps match your search.' : 'No apps are available yet.';
     empty.hidden = shown > 0;
-  });
+  }
 
   /* ---------- download statistics: fire-and-forget beacon, never delays the download ---------- */
   let lastClick = 0;
@@ -125,4 +126,41 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && tv && (!document.activeElement || document.activeElement === body)) restore();
   });
+
+  /* ---------- live updates: new, changed and unpublished apps appear without reloading ---------- */
+  let etag = body.dataset.etag || '';
+  let checking = false, lastCheck = Date.now();
+  async function check() {
+    if (checking || document.hidden || !etag) return;
+    checking = true; lastCheck = Date.now();
+    try {
+      const r = await fetch('?api=apps', { cache: 'no-cache', headers: { 'If-None-Match': etag }, credentials: 'omit' });
+      const tag = r.headers.get('ETag');
+      if (r.status !== 200 || !tag || tag === etag) return;
+      const page = await fetch(location.pathname + location.search, { cache: 'no-cache', credentials: 'omit' });
+      if (!page.ok) return;
+      const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
+      const fresh = doc.getElementById('grid');
+      if (!fresh) return;
+      const focusedId = document.activeElement && document.activeElement.classList.contains('card') ? document.activeElement.dataset.id : null;
+      // Keep already-loaded <img> elements whose address did not change, so logos never flash or reload.
+      const old = new Map(cards.map(c => [c.dataset.id, c]));
+      for (const c of fresh.querySelectorAll('.card')) {
+        const prev = old.get(c.dataset.id);
+        const img = c.querySelector('.ic img'), prevImg = prev && prev.querySelector('.ic img');
+        if (img && prevImg && prevImg.getAttribute('src') === img.getAttribute('src')) img.replaceWith(prevImg);
+      }
+      grid.replaceChildren(...fresh.childNodes);
+      cards = Array.from(grid.querySelectorAll('.card'));
+      etag = doc.body.dataset.etag || tag;
+      filter();
+      if (focusedId) {
+        const t = cards.find(c => c.dataset.id === focusedId && !c.hidden) || visible()[0];
+        if (t) focusEl(t);
+      }
+    } catch (_) { /* offline: keep showing what is on screen */ }
+    finally { checking = false; }
+  }
+  setInterval(check, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastCheck > 5000) check(); });
 })();

@@ -1,5 +1,5 @@
 <?php
-/* JC App Store 2.0 — front controller. Public URLs from App Vault 1.x keep working:
+/* JC App Store 2.1 — front controller. Public URLs from App Vault 1.x keep working:
  *   ./  ./?tv=1  ./?admin  ./?download=<id>  ./?logo=<id>
  */
 declare(strict_types=1);
@@ -22,7 +22,7 @@ if (isset($_GET['download'])) {
 if (isset($_GET['logo'])) {
     $id = (string)$_GET['logo'];
     foreach (load_apps() as $a) {
-        if (hash_equals($a['id'], $id) && ($p = storage_path($a['logo'] ?? ''))) {
+        if (hash_equals($a['id'], $id) && ($p = storage_path(art_display($a) ?? ''))) {
             $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION));
             send_file($p, $ext === 'jpg' || $ext === 'jpeg' ? 'image/jpeg' : 'image/' . $ext, null, 604800);
         }

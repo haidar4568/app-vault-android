@@ -1,7 +1,128 @@
 # JC App Store — build and test report
 
-Date: 17 December 2026. Everything below was actually run. Nothing was tested on a
-physical TV, phone or emulator; see "Not tested" at the end.
+Everything below was actually run. Nothing was tested on a physical TV, phone or emulator, and
+the live Hostinger website was never contacted or changed. See "Not tested" in each section.
+
+## 2.1.0: live updates, auto-refresh, artwork (20 December 2026)
+
+**Setup.** As for 2.0.1, a local Apache 2.4 + PHP 8.3 server (GD 2.3.3 with WebP, Hostinger-like
+limits) answered as `https://jclicktv.com` through a hosts entry and a locally trusted
+certificate. The starting point was the **2.0.1 site after its move**: the original App Vault
+data migrated into `jcappstore/`, plus four apps whose logos reproduce your live artwork
+(Just Click TV, JCTube, Downloader, NotFlix). Those test logos were cut from your screenshot,
+so they only approximate the real files, and they are kept out of the public repository. That
+site was then upgraded the way the guide says: `JC-App-Store-website-2.1.0.zip` extracted
+over it.
+
+### Upgrade and compatibility
+
+| Check | Result |
+|---|---|
+| Every file in `storage/` after extracting the 2.1.0 ZIP | **byte-identical** (SHA-256 of all files) |
+| Existing admin password | PASS |
+| Existing apps after the upgrade | all still published, same order, no duplicates |
+| JSON format of `?api=apps` | unchanged (2.0.x apps keep working); logos now point to display copies |
+| 2.0.1 admin suite on the upgraded site (upload 250 MB with drops/resume, APK detection, replace, delete, CSRF/session) | **26/26 PASS** |
+| 2.0.1 storefront suite on the upgraded site (TV D-pad, phone, tablet, desktop, downloads) | **26/26 PASS** |
+
+### Website 2.1 features (Playwright, 48 checks): 48/48 PASS
+
+- **Catalogue.** All six apps are published, and every display logo is served directly as
+  `image/webp`. `storage/art.json` → 403. An unchanged catalogue → **304**, also for the
+  `"…-gzip"` and `W/"…"` forms of the ETag that compression layers send back. That was a bug found
+  during testing and fixed. Apache's compression appends `-gzip`, so a browser or Android client
+  would never have received a 304.
+- **Artwork in the store.** The Downloader tile is orange at all four corners and at the edge
+  midpoints (no black padding). Logos on black (e.g. NotFlix) keep their black background.
+  Every logo loads.
+- **Unpublish.** The app becomes a Draft, leaves `?api=apps` and changes the ETag. A client
+  holding the old ETag gets the new list (200). Its direct APK link still answers, so a running
+  download finishes. An **open store page** drops the card within a minute without reloading,
+  and logos that did not change are not reloaded.
+- **Publish again.** The app comes back in the open page, in the same order.
+- **New upload.** The APK icon is extracted and previewed as the store shows it. Unticking
+  Published gives **Save draft**. Saving a draft leaves the public catalogue and its ETag
+  untouched; that was a bug found during testing and fixed. After **Publish**, the new app
+  appears in an open store page by itself, and the focused card stays focused.
+- **Replace an app.** The editor shows **Publish update**. The new version and download link
+  appear on the same card, the logo is kept, there are no duplicates, and every APK link works.
+- **Artwork modes.** The preview for "Whole logo" shows a margin, and "Auto" fills the tile.
+  Saving another mode publishes a new logo address. Going back to Auto reuses the same file.
+- **Replacement image.** It is previewed with the transparent padding removed and gets a new
+  address. The old logo and its display copy go to the 6-hour trash, and the uploaded original
+  is stored byte-for-byte.
+- **PHP fallback links** (direct downloads off): `?logo=<id>&v=<file id>` serves the display art.
+- **Delete.** The app leaves the catalogue. The phone store also shows Downloader filling its
+  tile, and there were no JavaScript errors.
+
+### Artwork processing (`php web-tests/art_test.php`, also in CI): 39/39 PASS
+
+Synthetic images:
+
+- a solid tile on black, transparent, near-black (JPEG-like) and uneven padding: detected as a
+  tile, no padding left, text near the bottom edge kept;
+- a round logo on transparent: floating, enlarged to about 80 %, not cut, aspect kept;
+- a wide play button: floating, not stretched into a tile, margin on both sides;
+- a logo that already fills well: size unchanged;
+- full-bleed square and wide pictures: nothing cut;
+- a logo with a text line: fully inside the tile;
+- a tiny icon, an all-black image, the explicit modes, file naming, the publish default.
+
+A 2048 px logo is processed in about 80 ms. Mutation check: breaking the padding trim or the
+margin rule makes the tests fail.
+
+Your four logos, as reproduced (before → after):
+
+| App | Detected | Result |
+|---|---|---|
+| Downloader (orange tile with black or transparent padding, also off-centre) | tile | fills the rounded tile, no black edges |
+| Just Click TV | logo on black, already well sized | unchanged |
+| JCTube, NotFlix | logo on black with wide padding | slightly larger, centred, about 10 % margin |
+
+### Android 2.1.0 (versionCode 4)
+
+| Check | Result |
+|---|---|
+| `StoreUiTest` (Robolectric; the app talks to a local HTTP test server with ETag/304) | **10/10 PASS** |
+| · new app published while the app is open | appears on the next automatic check (60 s). Count updated, "1 new app" note, no duplicates, the selected app keeps focus although a card was inserted before it |
+| · app replaced on the server | new version on its card and new download link |
+| · app unpublished | card removed |
+| · unchanged store | conditional request with `If-None-Match` and `Cache-Control: no-cache` → 304, nothing redrawn |
+| · Refresh button (D-pad and touch) | real request (304) → "✓ Up to date". Focus stays on the button. While a request runs, extra presses never start a parallel one; the icon spins, and one follow-up request runs. Result "Updated · 1 new app" |
+| · server error / no network | "Couldn't refresh. The store is unavailable right now (HTTP 503)." / "…Check the internet connection." Saved apps stay |
+| · reopen | no request in 10 minutes in the background; one request on return, new app shown |
+| · refresh during an active download | download screen stays open, Pause keeps focus, same task still downloading from its original address, grid behind it updated |
+| · phone search | the search field now fits the bar. It fixes a 2.0.x issue where About was pushed off-screen |
+| `SiteContractTest` (opt-in) against the upgraded local site | **2/2 PASS** |
+| · existing contract | catalogue 200 → **304** → APK 200 (byte-identical) → resume 206 → `/apps1/` link → stats |
+| · new: real TV screen with real server logos | Downloader tile pixels orange on all edges, corners clipped round. The art is unpublished and republished on the server while the app is open; the card disappears and comes back |
+| `HttpDownloaderTest` / `CatalogUrlTest` | 10/10 / 5/5 PASS |
+| Lint (release) | 0 errors (same cosmetic warnings as 2.0.1) |
+| Release APK | signed with the **same certificate** `b5d381d8…d62846fd` (v1+v2+v3), package `com.jclicktv.appvault`, 471 KB (2.0.1: 468 KB) |
+
+**Measured on the local server:**
+
+- `?api=apps` → 200 with 1.8 KB in about 4 ms, or **304 with no body (187 B of headers)** in
+  about 3 ms.
+- The first request after the upgrade made the 6 display logos in 0.46 s, once.
+- Display logos are 2–70 KB, versus 6–121 KB for the originals; JPEG originals use WebP q92,
+  the others lossless.
+
+### Not tested in 2.1
+
+- **Physical devices:** installing over 2.0.1, the gold Refresh button on a real remote, and
+  speed on a low-power TV box. The performance design: the catalogue check is one small 304
+  per minute, only while the store is on screen. Logos are decoded once and kept in memory, and
+  an unchanged logo is never re-set or reloaded. Rounded corners are drawn by the logo itself,
+  so they do not depend on hardware rendering.
+- **LiteSpeed**, Hostinger's web server: tested on Apache. Without GD, the original logos are
+  shown, as in 2.0.1.
+- **Push notifications:** not implemented, because they need a Firebase project; see
+  `PUSH-NOTIFICATIONS.md`.
+- **Your real logo files:** the test logos were cut from your screenshot. After upgrading, check
+  the store once. If any logo looks wrong, choose **Artwork → Whole logo** or **Original** for
+  that app in the admin.
+
 
 ## 2.0.1: store moved to https://jclicktv.com/jcappstore/ (18 December 2026)
 

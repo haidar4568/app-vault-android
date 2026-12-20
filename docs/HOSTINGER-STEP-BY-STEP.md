@@ -1,37 +1,97 @@
-# Move the store to /jcappstore/ in Hostinger hPanel: step by step
+# Upgrade the store to JC App Store 2.1 in Hostinger hPanel: step by step
 
-About 15 minutes.
+About 10 minutes. Your store stays at **https://jclicktv.com/jcappstore/** (admin:
+https://jclicktv.com/jcappstore/?admin).
 
-| | Address |
-|---|---|
-| Old | https://jclicktv.com/apps1/ |
-| **New** | **https://jclicktv.com/jcappstore/** (admin: https://jclicktv.com/jcappstore/?admin) |
+The upgrade only replaces program files. Your apps, logos, app details, download counts and admin
+password are in `jcappstore/storage`, and the ZIP contains nothing that could overwrite them.
+Every app that is in the store today stays published.
 
-Your apps, logos, app details, download counts and admin password all live in the
-`storage` folder. The move **renames** the folder `apps1` to `jcappstore`, so all of it moves
-in one step, nothing is copied and nothing can be left behind. The old address then gets a
-small forwarding folder, so old links, bookmarks and the old App Vault app keep working.
+You need: `JC-App-Store-website-2.1.0.zip`.
 
-You need these two files on your computer:
-
-- `JC-App-Store-website-2.0.1.zip` (the store, extracts to `jcappstore/`)
-- `JC-App-Store-apps1-redirect.zip` (the forwarder, extracts to `apps1/`)
-
-This works the same whether `apps1` still runs the old App Vault site or already runs JC App
-Store 2.0.0.
-
-> ⚠️ Do the steps **in this order**. Never delete or empty a `storage` folder.
+> ⚠️ Never delete or empty the `storage` folder.
 
 ---
 
-## Part A: Make a backup (do not skip)
+## Step 1: Back up (do not skip)
+
+1. Sign in at **hpanel.hostinger.com** → **Websites** → **Manage** next to **jclicktv.com**.
+2. Open **Files → File Manager** and double-click **public_html**.
+3. **Right-click jcappstore → Compress** → **.zip** → name it `jcappstore-backup-2.0.1` →
+   **Compress**.
+4. **Right-click `jcappstore-backup-2.0.1.zip` → Download**, and keep it on your computer.
+
+## Step 2: Upload and extract the new files
+
+1. Stay in **public_html** (not inside jcappstore).
+2. Click **Upload → File** and choose `JC-App-Store-website-2.1.0.zip`. Wait for 100 %.
+3. **Right-click it → Extract**. Set the destination to **public_html** exactly. If a new
+   folder name such as `JC-App-Store-website-2.1.0` is suggested, clear it: the ZIP already
+   contains the `jcappstore` folder.
+4. When asked about existing files, choose **Replace / Overwrite all**.
+5. Delete `JC-App-Store-website-2.1.0.zip` from public_html (keep your backup ZIP until you have
+   finished testing).
+
+## Step 3: Check it works (3 minutes)
+
+| Open | You should see |
+|---|---|
+| https://jclicktv.com/jcappstore/ | All your apps. **Downloader** now fills its rounded tile (no black border) |
+| https://jclicktv.com/jcappstore/?admin | Sign in with your **existing** password. Every app shows a green **Live** label |
+| https://jclicktv.com/jcappstore/storage/password.txt | **403 Forbidden** (correct: it must be private) |
+| https://jclicktv.com/apps1/ | Still forwards to /jcappstore/ |
+
+The very first visit after the upgrade can take a second longer: the store prepares the
+display version of each logo once (the original files are not changed).
+
+The admin **Server check** card should still say **All good**.
+
+## Step 4: Install the Android app
+
+On each TV, box and phone, install `JC-App-Store-2.1.0.apk` over the current app. It updates in
+place (same package, same certificate) and keeps your settings and any paused download.
+
+## What is new in the admin
+
+- **Publish / Unpublish.** Every app has a **Live** or **Draft** label and a
+  **Publish / Unpublish** button. Unpublishing hides an app from the store and the Android app
+  straight away; nothing is deleted, and you can publish it again at any time.
+- **Upload app** now has a **Published** tick box. Untick it to save a hidden **draft** (the
+  button changes to **Save draft**). Editing a live app shows **Publish update**.
+- **Artwork.** The logo box shows exactly how the store will display it. The **Artwork** menu:
+  - **Auto** (recommended) removes black or transparent padding when that is safe.
+  - **Fill tile** always fills the rounded tile.
+  - **Whole logo** always shows the whole logo with a margin.
+  - **Original** shows the image exactly as uploaded.
+
+  Click the logo to upload a replacement image. Your original upload is always kept.
+- Open stores (Android app and browser) pick up changes on their own within about a minute,
+  or straight away with the new **Refresh** button in the Android app.
+
+## If something goes wrong: roll back
+
+1. In **public_html**, delete the **jcappstore** folder *only after* checking that your
+   backup ZIP downloaded completely, or simply extract the backup ZIP into **public_html** with
+   **Replace / Overwrite all**.
+2. Apps saved as **Draft** in 2.1 are shown again by 2.0.1, which has no drafts. Unpublishing
+   is not undone by a rollback: delete such apps in the 2.0.1 admin if needed.
+3. The extra logo display files in `storage` are harmless to 2.0.1 and can stay.
+
+---
+
+## Appendix: first-time move from /apps1/ to /jcappstore/
+
+Only needed if the store still runs at `https://jclicktv.com/apps1/` (it was moved for 2.0.1).
+You need `JC-App-Store-website-2.1.0.zip` and `JC-App-Store-apps1-redirect.zip`.
+
+### Part A: Make a backup (do not skip)
 
 1. Sign in at **hpanel.hostinger.com** → **Websites** → **Manage** next to **jclicktv.com**.
 2. In the left menu, open **Files → File Manager**, then double-click **public_html**.
 3. **Right-click apps1 → Compress** → **.zip** → name it `apps1-backup-2026-12-18` → **Compress**.
 4. **Right-click `apps1-backup-2026-12-18.zip` → Download**, and keep it on your computer.
 
-## Part B: Check the PHP settings (2 minutes)
+### Part B: Check the PHP settings (2 minutes)
 
 **Advanced → PHP Configuration**:
 
@@ -42,7 +102,7 @@ Store 2.0.0.
 
 Then **Save**.
 
-## Part C: Move the folder (rename it; this keeps all data)
+### Part C: Move the folder (rename it; this keeps all data)
 
 1. In **File Manager → public_html**, check that there is **no** folder called
    `jcappstore` yet. If there is one from an earlier attempt, see "If something goes wrong"
@@ -54,10 +114,10 @@ Then **Save**.
 > From now until Part D is finished, the old address shows "Not Found". That is a couple of
 > minutes, so pick a quiet time.
 
-## Part D: Install the new website files
+### Part D: Install the new website files
 
 1. Stay in **public_html** (not inside jcappstore).
-2. Click **Upload** → **File** → choose `JC-App-Store-website-2.0.1.zip`. Wait for 100 %.
+2. Click **Upload** → **File** → choose `JC-App-Store-website-2.1.0.zip`. Wait for 100 %.
 3. **Right-click it → Extract**. Set the destination to **public_html** exactly. If a new folder
    name such as `JC-App-Store-website-2.0.1` is suggested, clear it. The ZIP already contains
    the `jcappstore` folder.
@@ -66,7 +126,7 @@ Then **Save**.
 5. Check that **public_html/jcappstore** contains `assets`, `inc`, `storage`, `index.php`
    and `.htaccess`.
 
-## Part E: Keep the old address working
+### Part E: Keep the old address working
 
 1. In **public_html**, click **Upload** → choose `JC-App-Store-apps1-redirect.zip`.
 2. **Right-click it → Extract** into **public_html** (same as before).
@@ -75,7 +135,7 @@ Then **Save**.
 4. Delete the two uploaded ZIPs from `public_html`. Keep your backup ZIP until you have
    finished testing.
 
-## Part F: Check it works (2 minutes)
+### Part F: Check it works (2 minutes)
 
 | Open | You should see |
 |---|---|
@@ -92,12 +152,12 @@ resume**. If it says anything else, send me a screenshot.
 For apps uploaded with the old App Vault site, click **Edit → Detect details from current
 APK → Save app** once. The Android app then shows **Installed** and **Update** for them.
 
-## Part G: Install the Android app (each TV, box or phone)
+### Part G: Install the Android app (each TV, box or phone)
 
 - **Old App Vault 1.0 installed:** uninstall it once (**Settings → Apps → App Vault →
   Uninstall**). It was signed with a temporary key that no longer exists. Then install
-  `JC-App-Store-2.0.1.apk`.
-- **JC App Store 2.0.0 installed:** just install `JC-App-Store-2.0.1.apk` over it. It updates
+  `JC-App-Store-2.1.0.apk`.
+- **JC App Store 2.0.0 installed:** just install `JC-App-Store-2.1.0.apk` over it. It updates
   in place: same package, same certificate.
 - The first time you install an app from the store, allow **Install unknown apps** for
   JC App Store, then press **Back**.
@@ -105,7 +165,7 @@ APK → Save app** once. The Android app then shows **Installed** and **Update**
 Version 2.0.1 loads everything from `https://jclicktv.com/jcappstore/`. A download that was
 paused in 2.0.0 continues from the new address.
 
-## If something goes wrong
+### If something goes wrong
 
 **You extracted the website ZIP before renaming** (so you now have both `apps1` and a new
 `jcappstore`): no harm is done. The new folder has no data, and its admin page says

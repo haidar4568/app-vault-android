@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 $tv = isset($_GET['tv']);
 $apps = public_catalogue();
+$etag = catalogue_document($apps)[1];
 $count = count($apps);
 $v = asset_version();
 security_headers();
@@ -22,7 +23,7 @@ header('Cache-Control: no-cache');
 <link rel="stylesheet" href="assets/app.css?v=<?= $v ?>">
 <script src="assets/store.js?v=<?= $v ?>" defer></script>
 </head>
-<body class="store<?= $tv ? ' tv' : '' ?>">
+<body class="store<?= $tv ? ' tv' : '' ?>" data-etag="<?= h($etag) ?>">
 <header class="bar">
   <a class="brand" href="./<?= $tv ? '?tv=1' : '' ?>" tabindex="-1" aria-label="<?= h(JC_BRAND) ?> home">
     <img src="assets/logo-mark.svg?v=<?= $v ?>" alt="" width="34" height="34">

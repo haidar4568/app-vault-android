@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 
-const JC_VERSION = '2.0.1';
+const JC_VERSION = '2.1.0';
 const JC_BRAND = 'JC App Store';
 const JC_FILE_RE = '/^[a-f0-9]{24}-[a-f0-9]{10}\.(apk|png|jpe?g|webp)$/';
 const JC_ID_RE = '/^[a-f0-9]{24}$/';
@@ -130,12 +130,20 @@ function safe_download_name(array $a): string {
     return substr($base, 0, 80) . '.apk';
 }
 
+/** Apps without the flag (everything saved before 2.1) are published. */
+function is_published(array $a): bool { return !array_key_exists('published', $a) || !empty($a['published']); }
+
 /** Public view of one catalogue entry, or null when its APK is missing. */
-function app_public(array $a): ?array {
+function app_public(array $a, bool $generateArt = true): ?array {
     $apk = storage_path($a['file'] ?? '');
     if (!$apk) return null;
     $direct = !empty(config()['direct']);
-    $logo = storage_path($a['logo'] ?? '') ? $a['logo'] : null;
+    $art = art_display($a, $generateArt);
+    $logo = null;
+    if ($art) {
+        // The fallback URL carries the file name too, so a replaced logo is a new URL (apps cache logos by URL).
+        $logo = $direct ? 'storage/' . $art : '?logo=' . $a['id'] . '&v=' . substr($art, 25, 10);
+    }
     return [
         'id' => $a['id'],
         'name' => (string)($a['name'] ?? ''),
@@ -144,16 +152,47 @@ function app_public(array $a): ?array {
         'package' => (string)($a['package'] ?? ''),
         'size' => filesize($apk),
         'apk' => $direct ? 'storage/' . $a['file'] : '?download=' . $a['id'],
-        'logo' => $logo ? ($direct ? 'storage/' . $logo : '?logo=' . $a['id']) : null,
+        'logo' => $logo,
         'fileName' => safe_download_name($a),
         'updated' => (int)($a['updated'] ?? filemtime($apk)),
     ];
 }
 
+/** What the store and the apps show: published apps with an APK on disk. */
 function public_catalogue(): array {
     $out = [];
-    foreach (load_apps() as $a) if ($p = app_public($a)) $out[] = $p;
+    foreach (load_apps() as $a) if (is_published($a) && ($p = app_public($a))) $out[] = $p;
     return $out;
+}
+
+/** The public catalogue document and its ETag (a hash of the exact bytes, so it changes with every visible change). */
+function catalogue_document(?array $apps = null): array {
+    $apps ??= public_catalogue();
+    // Newest visible change, so saving a hidden draft leaves the document (and its ETag) as it is.
+    $updated = 0;
+    foreach ($apps as $p) $updated = max($updated, (int)$p['updated']);
+    $body = json_encode(['store' => JC_BRAND, 'apiVersion' => 1, 'updated' => $updated, 'apps' => $apps], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    return [$body, '"c' . substr(sha1($body), 0, 20) . '"'];
+}
+
+/** Administrator view of one app (dashboard list and API replies). */
+function admin_app(array $a, ?array $stats = null): array {
+    $apk = storage_path($a['file'] ?? '');
+    $orig = storage_path($a['logo'] ?? '') ? $a['logo'] : '';
+    $art = $orig ? art_display($a) : null;
+    $st = $stats ?? stats();
+    return [
+        'id' => $a['id'], 'name' => $a['name'] ?? '', 'version' => $a['version'] ?? '',
+        'versionCode' => $a['versionCode'] ?? '', 'package' => $a['package'] ?? '',
+        'size' => $apk ? filesize($apk) : 0, 'missing' => !$apk,
+        'apk' => $apk ? 'storage/' . $a['file'] : '',
+        'logo' => $art ? 'storage/' . $art : '',
+        'logoOriginal' => $orig ? 'storage/' . $orig : '',
+        'art' => art_mode($a),
+        'published' => is_published($a),
+        'downloads' => (int)($st[$a['id']] ?? 0),
+        'updated' => (int)($a['updated'] ?? ($apk ? filemtime($apk) : 0)),
+    ];
 }
 
 /* ---------- download statistics (tiny file, updated under its own lock) ---------- */
@@ -408,7 +447,7 @@ function apk_problem(string $path): ?string {
     }
 }
 
-/** Validate an uploaded logo and store it (downscaled to ≤512px when GD is available). Returns the stored file name. */
+/** Validate an uploaded logo and store the original. Returns the stored file name. */
 function store_logo(string $tmp, string $id): string {
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
     $ext = ['image/png' => 'png', 'image/jpeg' => 'jpeg', 'image/webp' => 'webp'][$mime] ?? null;
@@ -416,22 +455,7 @@ function store_logo(string $tmp, string $id): string {
     if (filesize($tmp) > 8 * 1048576) throw new RuntimeException('Logo is larger than 8 MB.');
     $info = @getimagesize($tmp);
     if (!$info || $info[0] < 16 || $info[1] < 16) throw new RuntimeException('The logo image could not be read.');
-    $name = $id . '-' . bin2hex(random_bytes(5));
-    if (function_exists('imagecreatefromstring') && max($info[0], $info[1]) > 512) {
-        $src = @imagecreatefromstring((string)file_get_contents($tmp));
-        if ($src) {
-            $scale = 512 / max($info[0], $info[1]);
-            $w = max(1, (int)round($info[0] * $scale)); $hgt = max(1, (int)round($info[1] * $scale));
-            $dst = imagecreatetruecolor($w, $hgt);
-            imagealphablending($dst, false); imagesavealpha($dst, true);
-            imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
-            imagecopyresampled($dst, $src, 0, 0, 0, 0, $w, $hgt, $info[0], $info[1]);
-            $out = JC_STORAGE . '/' . $name . '.png';
-            $ok = imagepng($dst, $out, 6);
-            imagedestroy($src); imagedestroy($dst);
-            if ($ok) return $name . '.png';
-        }
-    }
+    $name = $id . '-' . bin2hex(random_bytes(5));   // the original is kept untouched; art.php makes the display copy
     $file = $name . '.' . $ext;
     $ok = is_uploaded_file($tmp) ? move_uploaded_file($tmp, JC_STORAGE . '/' . $file) : copy($tmp, JC_STORAGE . '/' . $file);
     if (!$ok) throw new RuntimeException('Unable to save the logo. Check storage space.');
@@ -457,3 +481,5 @@ function legacy_storage_pending(): bool {
     $old = dirname(JC_ROOT) . '/apps1/storage/password.txt';
     return basename(JC_ROOT) !== 'apps1' && @is_file($old);
 }
+
+require_once __DIR__ . '/art.php';

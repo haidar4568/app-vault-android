@@ -31,11 +31,27 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
+import org.junit.After;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Drives the real activity with D-pad key events (Robolectric runs the actual Android framework focus code) and
@@ -59,6 +75,9 @@ public class StoreUiTest {
     };
 
     private Application app;
+    private JSONArray seedApps;
+    private String seedBody;
+    private FakeStore server;
     private ActivityController<MainActivity> controller;
     private MainActivity activity;
 
@@ -85,9 +104,16 @@ public class StoreUiTest {
             arr.put(o);
             writeLogo(new File(logos, ImageLoader.hash(Catalog.resolve(logoRel))), APPS[i][0], APPS[i][3], APPS[i][4]);
         }
+        seedApps = arr;
+        seedBody = new JSONObject().put("apps", arr).toString();
         try (FileOutputStream out = new FileOutputStream(new File(app.getFilesDir(), "catalog.json"))) {
-            out.write(new JSONObject().put("apps", arr).toString().getBytes(StandardCharsets.UTF_8));
+            out.write(seedBody.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    @After public void stopServer() {
+        if (server != null) server.stop();
+        Catalog.apiUrl = "http://127.0.0.1:9/no-network-in-tests";
     }
 
     private static void writeLogo(File f, String name, String c1, String c2) throws Exception {
@@ -214,7 +240,7 @@ public class StoreUiTest {
         key(KeyEvent.KEYCODE_DPAD_UP);
         View f = focused();
         assertNotNull(f);
-        assertTrue("top bar button focused, got " + f, f.getId() == R.id.btn_search || f.getId() == R.id.btn_about);
+        assertTrue("top bar button focused, got " + f, f.getId() == R.id.btn_search || f.getId() == R.id.btn_about || f.getId() == R.id.btn_refresh);
         shot("tv-3-topbar-focus");
         key(KeyEvent.KEYCODE_DPAD_DOWN);
         assertTrue(g.hasFocus());
@@ -322,5 +348,313 @@ public class StoreUiTest {
         assertNotNull(card);
         assertTrue("card width " + card.getWidth() + " must be a fraction of the screen", card.getWidth() < grid().getWidth() / 4);
         shot("tv-10-single-app");
+    }
+
+    /* ======================= live catalogue updates (2.1) ======================= */
+
+    /**
+     * A local stand-in for the store website: serves the catalogue with an ETag (hash of the body) and answers 304 to
+     * a matching If-None-Match, like ?api=apps does. Records what clients send.
+     */
+    static final class FakeStore {
+        final ServerSocket http;
+        volatile String body;
+        volatile int status = 200;
+        volatile CountDownLatch gate;
+        volatile String lastIfNoneMatch, lastCacheControl;
+        final AtomicInteger hits = new AtomicInteger(), notModified = new AtomicInteger(), inFlight = new AtomicInteger(), maxInFlight = new AtomicInteger();
+
+        FakeStore(String body) throws Exception {
+            this.body = body;
+            http = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+            Thread t = new Thread(() -> {
+                while (!http.isClosed()) {
+                    try {
+                        Socket c = http.accept();
+                        new Thread(() -> handle(c), "fake-store-conn").start();
+                    } catch (java.io.IOException e) { return; }
+                }
+            }, "fake-store");
+            t.setDaemon(true);
+            t.start();
+            Catalog.apiUrl = "http://127.0.0.1:" + http.getLocalPort() + "/?api=apps";
+        }
+
+        void stop() { try { http.close(); } catch (java.io.IOException ignored) { } }
+
+        static String etag(String b) throws Exception {
+            StringBuilder sb = new StringBuilder("\"c");
+            for (byte x : MessageDigest.getInstance("SHA-1").digest(b.getBytes(StandardCharsets.UTF_8))) sb.append(String.format("%02x", x));
+            return sb.append('"').toString();
+        }
+
+        private void handle(Socket c) {
+            int now = inFlight.incrementAndGet();
+            maxInFlight.accumulateAndGet(now, Math::max);
+            try (Socket sock = c) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.ISO_8859_1));
+                if (in.readLine() == null) return;
+                String inm = null, cc = null, line;
+                while ((line = in.readLine()) != null && !line.isEmpty()) {
+                    int i = line.indexOf(':');
+                    if (i < 0) continue;
+                    String k = line.substring(0, i).trim().toLowerCase(java.util.Locale.ROOT), v = line.substring(i + 1).trim();
+                    if (k.equals("if-none-match")) inm = v;
+                    if (k.equals("cache-control")) cc = v;
+                }
+                hits.incrementAndGet();
+                lastIfNoneMatch = inm;
+                lastCacheControl = cc;
+                CountDownLatch g = gate;
+                if (g != null) g.await(10, TimeUnit.SECONDS);
+                OutputStream out = sock.getOutputStream();
+                if (status != 200) {
+                    out.write(("HTTP/1.1 " + status + " Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                    return;
+                }
+                String b = body, tag = etag(b);
+                if (tag.equals(inm)) {
+                    notModified.incrementAndGet();
+                    out.write(("HTTP/1.1 304 Not Modified\r\nETag: " + tag + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                    return;
+                }
+                byte[] payload = b.getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nETag: " + tag
+                        + "\r\nCache-Control: no-cache\r\nContent-Length: " + payload.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                out.write(payload);
+                out.flush();
+            } catch (Exception ignored) {
+            } finally {
+                inFlight.decrementAndGet();
+            }
+        }
+    }
+
+    private void waitFor(String what, BooleanSupplier cond) throws Exception {
+        long end = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idle();
+            if (cond.getAsBoolean()) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("timed out waiting for: " + what);
+    }
+
+    /** Lets the automatic refresh fire (it runs on the main looper clock) and waits until its result is applied. */
+    private void autoRefreshTick() throws Exception {
+        int before = server.hits.get();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MainActivity.AUTO_REFRESH_MS + 50));
+        waitFor("automatic refresh request", () -> server.hits.get() > before);
+        waitFor("refresh applied", () -> !activity.isRefreshing());
+        settle(200);
+    }
+
+    private JSONObject appJson(int i, String name, String version, long vcode, long size) throws Exception {
+        String id = String.format("%024x", i + 1);
+        String logoRel = "storage/" + id + "-00000000" + String.format("%02x", i) + ".png";
+        File logo = new File(new File(app.getCacheDir(), "logos"), ImageLoader.hash(Catalog.resolve(logoRel)));
+        if (!logo.exists()) writeLogo(logo, name, "#FFB300", "#6B3A00");   // logos never come from the network in tests
+        return new JSONObject().put("id", id).put("name", name).put("version", version).put("package", "com.example.app" + i)
+                .put("versionCode", vcode).put("size", size)
+                .put("apk", "storage/" + id + "-00000000" + String.format("%02x", i) + ".apk")
+                .put("logo", logoRel).put("fileName", name + ".apk").put("updated", 1766000000L);
+    }
+
+    private static String body(JSONArray apps) throws Exception { return new JSONObject().put("apps", apps).toString(); }
+
+    private JSONArray copy(JSONArray a) throws Exception { return new JSONArray(a.toString()); }
+
+    private CardAdapter adapter() { return (CardAdapter) grid().getAdapter(); }
+
+    private Set<String> ids() {
+        Set<String> s = new HashSet<>();
+        for (int i = 0; i < adapter().getCount(); i++) assertTrue("no duplicate cards", s.add(adapter().getItem(i).id));
+        return s;
+    }
+
+    private TextView statusChip() { return activity.findViewById(R.id.offline); }
+
+    private void launchWithServer() throws Exception {
+        server = new FakeStore(seedBody);
+        launch();
+        waitFor("first refresh", () -> server.hits.get() >= 1 && !activity.isRefreshing());
+        settle(200);
+    }
+
+    @Test
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
+    public void newAndChangedAppsAppearInAnOpenApp() throws Exception {
+        launchWithServer();
+        assertEquals("the first check of an unchanged store sends no new list", APPS.length, adapter().getCount());
+        assertEquals("no-cache", server.lastCacheControl);
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        String focusedId = adapter().getItem(grid().getSelectedItemPosition()).id;
+
+        // Nothing changed: the periodic check is a conditional request answered with 304.
+        int nm = server.notModified.get();
+        autoRefreshTick();
+        assertEquals(FakeStore.etag(seedBody), server.lastIfNoneMatch);
+        assertEquals(nm + 1, server.notModified.get());
+
+        // The administrator publishes a new app (listed first) and replaces another one with a new version.
+        JSONArray next = copy(seedApps);
+        JSONArray withNew = new JSONArray().put(appJson(40, "Live Radio", "1.0", 1, 12_582_912L));
+        for (int i = 0; i < next.length(); i++) withNew.put(next.get(i));
+        JSONObject replaced = withNew.getJSONObject(5);              // "Weather Live"
+        replaced.put("version", "7.1.0").put("versionCode", 99).put("size", 23_068_672L)
+                .put("apk", "storage/" + replaced.getString("id") + "-aaaaaaaaaa.apk");
+        server.body = body(withNew);
+        autoRefreshTick();
+
+        assertEquals(APPS.length + 1, adapter().getCount());
+        assertEquals((APPS.length + 1) + " apps", ((TextView) activity.findViewById(R.id.count)).getText().toString());
+        assertEquals("Live Radio", adapter().getItem(0).name);
+        assertEquals(APPS.length + 1, ids().size());
+        Catalog.App w = adapter().getItem(5);
+        assertEquals("v7.1.0", w.versionLabel());
+        assertTrue(w.apkUrl.endsWith("-aaaaaaaaaa.apk"));
+        assertTrue("focus stays in the grid", grid().hasFocus());
+        assertEquals("the same app stays selected although a card was added before it", focusedId,
+                adapter().getItem(grid().getSelectedItemPosition()).id);
+        View card = grid().getChildAt(5 - grid().getFirstVisiblePosition());
+        assertTrue(((TextView) card.findViewById(R.id.meta)).getText().toString().startsWith("v7.1.0"));
+        assertEquals(View.VISIBLE, statusChip().getVisibility());
+        assertTrue(statusChip().getText().toString().contains("1 new app"));
+        shot("tv-11-new-app-appeared");
+
+        // Unpublished: the card disappears.
+        JSONArray fewer = copy(withNew);
+        fewer.remove(3);
+        server.body = body(fewer);
+        autoRefreshTick();
+        assertEquals(APPS.length, adapter().getCount());
+        assertEquals(APPS.length, ids().size());
+    }
+
+    @Test
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
+    public void manualRefreshButton() throws Exception {
+        launchWithServer();
+        key(KeyEvent.KEYCODE_DPAD_UP);
+        while (focused().getId() != R.id.btn_refresh) key(KeyEvent.KEYCODE_DPAD_LEFT);
+        View btn = focused();
+        shot("tv-12-refresh-button-focus");
+
+        // Up to date (really asked the server: one more request, answered 304).
+        int hits = server.hits.get();
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor("manual refresh", () -> !activity.isRefreshing());
+        settle(100);
+        assertEquals(hits + 1, server.hits.get());
+        assertTrue(statusChip().getText().toString().contains("Up to date"));
+        assertEquals("focus stays on the button", R.id.btn_refresh, focused().getId());
+        shot("tv-13-up-to-date");
+
+        // Presses while a request is running never start a second one in parallel; the icon spins meanwhile.
+        server.gate = new CountDownLatch(1);
+        hits = server.hits.get();
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor("request reached the server", () -> server.inFlight.get() == 1);
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        assertTrue(activity.isRefreshing());
+        assertTrue("icon shows activity", btn.isActivated());
+        shot("tv-14-refreshing");
+        JSONArray withNew = copy(seedApps).put(appJson(41, "Cinema Plus", "2.0", 3, 52_428_800L));
+        server.body = body(withNew);
+        server.gate.countDown();
+        server.gate = null;
+        waitFor("queued refresh", () -> !activity.isRefreshing() && server.hits.get() >= 2 + 0);
+        settle(300);
+        assertEquals("one request in flight at a time", 1, server.maxInFlight.get());
+        assertTrue("the press during the request asks again afterwards, once", server.hits.get() - hits == 2);
+        assertEquals(APPS.length + 1, adapter().getCount());
+        assertTrue(statusChip().getText().toString(), statusChip().getText().toString().contains("Updated"));
+        assertTrue(!btn.isActivated());
+
+        // Server error: helpful message, saved apps stay.
+        server.status = 503;
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor("failed refresh", () -> !activity.isRefreshing());
+        settle(100);
+        assertTrue(statusChip().getText().toString(), statusChip().getText().toString().startsWith("Couldn't refresh. The store is unavailable right now"));
+        assertEquals(APPS.length + 1, adapter().getCount());
+        shot("tv-15-refresh-error");
+
+        // No network at all: the saved catalogue is still shown.
+        server.stop();
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor("offline refresh", () -> !activity.isRefreshing());
+        settle(100);
+        assertTrue(statusChip().getText().toString().contains("Check the internet connection"));
+        assertEquals(APPS.length + 1, adapter().getCount());
+        server = null;
+    }
+
+    @Test
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
+    public void refreshesWhenReopenedAndNeverInBackground() throws Exception {
+        launchWithServer();
+        controller.pause().stop();
+        int hits = server.hits.get();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(10));
+        Thread.sleep(200);
+        assertEquals("no requests while the store is not on screen", hits, server.hits.get());
+
+        server.body = body(copy(seedApps).put(appJson(42, "Fresh App", "1.0", 1, 9_437_184L)));
+        controller.restart().start().resume();
+        waitFor("refresh on return", () -> server.hits.get() == hits + 1 && !activity.isRefreshing());
+        settle(200);
+        assertEquals(APPS.length + 1, adapter().getCount());
+    }
+
+    @Test
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
+    public void refreshDuringActiveDownloadLeavesItAlone() throws Exception {
+        launchWithServer();
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        int chosen = grid().getSelectedItemPosition();
+        Catalog.App chosenApp = adapter().getItem(chosen);
+        Downloads.Task t = fakeTask(chosen, Downloads.State.DOWNLOADING, (long) (chosenApp.size * 0.42));
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        View overlay = activity.findViewById(R.id.overlay);
+        assertEquals(View.VISIBLE, overlay.getVisibility());
+
+        // The app being downloaded gets a new version on the server, and a new app is published.
+        JSONArray next = copy(seedApps);
+        next.getJSONObject(chosen).put("version", "9.9").put("versionCode", 999)
+                .put("apk", "storage/" + chosenApp.id + "-bbbbbbbbbb.apk");
+        next.put(appJson(43, "Another App", "1.0", 1, 5_242_880L));
+        server.body = body(next);
+        autoRefreshTick();
+
+        assertEquals("download screen stays open", View.VISIBLE, overlay.getVisibility());
+        assertEquals(R.id.btn_primary, focused().getId());
+        assertEquals("Pause", ((TextView) focused()).getText().toString());
+        assertTrue("same task keeps running", Downloads.get(app).current() == t && t.state == Downloads.State.DOWNLOADING);
+        assertEquals("the running download keeps its own address", chosenApp.apkUrl, t.app.apkUrl);
+        assertEquals(APPS.length + 1, adapter().getCount());
+        shot("tv-16-refresh-during-download");
+    }
+
+    @Test
+    @Config(qualifiers = "en-w392dp-h850dp-port-xxhdpi")
+    public void phoneRefreshButtonAndSearchFit() throws Exception {
+        launchWithServer();
+        View btn = activity.findViewById(R.id.btn_refresh);
+        assertEquals(View.VISIBLE, btn.getVisibility());
+        int hits = server.hits.get();
+        btn.performClick();
+        waitFor("tap refresh", () -> server.hits.get() == hits + 1 && !activity.isRefreshing());
+        settle(100);
+        assertTrue(statusChip().getText().toString().contains("Up to date"));
+        shot("phone-2-up-to-date");
+        activity.findViewById(R.id.btn_search).performClick();
+        settle(200);
+        shot("phone-3-search-open");
+        View field = activity.findViewById(R.id.search), bar = activity.findViewById(R.id.bar), about = activity.findViewById(R.id.btn_about);
+        assertTrue("search field and buttons fit on a phone: field " + field.getLeft() + "-" + field.getRight() + " about " + about.getLeft() + "-" + about.getRight() + " bar " + bar.getWidth(),
+                field.getWidth() > 0 && about.getRight() <= bar.getWidth() - bar.getPaddingRight());
     }
 }

@@ -1,5 +1,5 @@
 <?php
-/* JSON API. Public: apps, hit. Admin (session + X-CSRF header): limits, upload_*, save, delete, direct. */
+/* JSON API. Public: apps, hit. Admin (session + X-CSRF header): limits, upload_*, save, publish, art_preview, delete, direct. */
 declare(strict_types=1);
 
 $action = (string)$_GET['api'];
@@ -8,21 +8,27 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 /* ---------- public ---------- */
 
 if ($action === 'apps') {
-    $mtime = is_file(JC_DB) ? filemtime(JC_DB) : 0;
-    $etag = '"c' . dechex($mtime) . '-' . dechex(is_file(JC_DB) ? filesize(JC_DB) : 0) . (config()['direct'] ? 'd' : 'p') . '"';
+    // The ETag is a hash of the exact response, so any visible change (publish, new version, logo, size, address)
+    // makes clients download the catalogue again, and nothing else does.
+    [$body, $etag] = catalogue_document();
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-cache');            // always revalidate; 304 keeps it to a few bytes
     header('ETag: ' . $etag);
     header('X-Content-Type-Options: nosniff');
-    if (trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) { http_response_code(304); exit; }
-    echo json_encode(['store' => JC_BRAND, 'apiVersion' => 1, 'updated' => $mtime, 'apps' => public_catalogue()], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    // Compression modules may hand the tag back as W/"…" or "…-gzip" (Apache mod_deflate): both still match.
+    foreach (explode(',', (string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) as $tag) {
+        $tag = preg_replace(['/^W\//', '/-(gzip|br|deflate|zstd)"$/'], ['', '"'], trim($tag));
+        if ($tag === $etag) { http_response_code(304); exit; }
+    }
+    echo $body;
     exit;
 }
 
 if ($action === 'hit') {
     if ($method !== 'POST') json_out(['error' => 'POST required'], 405);
     $id = (string)($_POST['id'] ?? '');
-    if (preg_match(JC_ID_RE, $id) && find_app(load_apps(), $id) !== null) stats_hit($id);
+    $apps = load_apps();
+    if (preg_match(JC_ID_RE, $id) && ($i = find_app($apps, $id)) !== null && is_published($apps[$i])) stats_hit($id);
     http_response_code(204);
     exit;
 }
@@ -144,6 +150,9 @@ try {
             $token = (string)($_POST['upload'] ?? '');
             if ($token !== '' && (!preg_match('/^[a-f0-9]{32}$/', $token) || !is_file(upload_meta_path($token)))) throw new RuntimeException('The uploaded APK expired. Please upload it again.');
             $id = (string)($_POST['id'] ?? '');
+            $publish = !isset($_POST['published']) || $_POST['published'] === '1';
+            $artMode = (string)($_POST['art'] ?? 'auto');
+            if (!in_array($artMode, JC_ART_MODES, true)) throw new RuntimeException('Unknown artwork mode.');
 
             // Validate the completed APK *before* touching the catalogue: the old APK stays live until this passes.
             $newApk = null;
@@ -154,7 +163,7 @@ try {
                 if (!is_file($part) || filesize($part) !== (int)$m['size']) throw new RuntimeException('The APK upload is not complete yet.');
                 if ($problem = apk_problem($part)) { @unlink($part); @unlink(upload_meta_path($token)); throw new RuntimeException($problem); }
             }
-            $result = with_lock(function () use ($id, $name, $version, $vcode, $package, $token) {
+            $result = with_lock(function () use ($id, $name, $version, $vcode, $package, $token, $publish, $artMode) {
                 $apps = load_apps();
                 $index = $id !== '' ? find_app($apps, $id) : null;
                 if ($id !== '' && $index === null) throw new RuntimeException('This app no longer exists.');
@@ -173,7 +182,7 @@ try {
                 if ($icon && $icon['error'] !== UPLOAD_ERR_NO_FILE) {
                     if ($icon['error'] !== UPLOAD_ERR_OK) throw new RuntimeException('Logo upload failed (error ' . (int)$icon['error'] . ').');
                     $logo = store_logo($icon['tmp_name'], $a['id']);
-                    if (!empty($a['logo'])) $oldFiles[] = $a['logo'];
+                    if (!empty($a['logo'])) { $oldFiles[] = $a['logo']; array_push($oldFiles, ...art_files_of($a)); }
                     $a['logo'] = $logo;
                     @chmod(JC_STORAGE . '/' . $logo, 0644);
                 }
@@ -181,13 +190,68 @@ try {
                 $a['version'] = $version;
                 if ($vcode !== '') $a['versionCode'] = (int)$vcode; else unset($a['versionCode']);
                 if ($package !== '') $a['package'] = $package; else unset($a['package']);
+                $a['art'] = $artMode;
+                $wasPublished = $index !== null && is_published($apps[$index]);
+                $a['published'] = $publish;
+                if ($publish && !$wasPublished) $a['publishedAt'] = time();
                 $a['updated'] = time();
                 if ($index === null) $apps[] = $a; else $apps[$index] = $a;
                 save_apps($apps);
-                foreach ($oldFiles as $f) trash_file($f);
+                // Files still used by the new record (same logo, same art) are kept.
+                $keep = array_merge([$a['file'], $a['logo']], art_files_of($a));
+                foreach (array_unique($oldFiles) as $f) if (!in_array($f, $keep, true)) trash_file($f);
                 return $a;
             });
-            json_out(['ok' => true, 'app' => app_public($result)]);
+            json_out(['ok' => true, 'app' => admin_app($result)]);
+        }
+
+        case 'publish': {
+            if ($method !== 'POST') json_out(['error' => 'POST required'], 405);
+            $b = body_json();
+            $id = (string)($b['id'] ?? '');
+            $on = !empty($b['on']);
+            $result = with_lock(function () use ($id, $on) {
+                $apps = load_apps();
+                $i = find_app($apps, $id);
+                if ($i === null) throw new RuntimeException('This app no longer exists.');
+                if ($on && !storage_path($apps[$i]['file'] ?? '')) throw new RuntimeException('Upload an APK before publishing this app.');
+                if (is_published($apps[$i]) !== $on) {
+                    $apps[$i]['published'] = $on;
+                    if ($on) $apps[$i]['publishedAt'] = time();
+                    save_apps($apps);
+                }
+                return $apps[$i];
+            });
+            json_out(['ok' => true, 'app' => admin_app($result)]);
+        }
+
+        case 'art_preview': {
+            // Shows the administrator exactly what the store will display, before saving. Nothing is stored.
+            if ($method !== 'POST') json_out(['error' => 'POST required'], 405);
+            $mode = (string)($_POST['art'] ?? 'auto');
+            if (!in_array($mode, JC_ART_MODES, true)) $mode = 'auto';
+            if (!art_available()) json_out(['error' => 'Image processing (PHP GD) is not available on this server; logos are shown as uploaded.'], 501);
+            $src = null;
+            $img = $_FILES['image'] ?? null;
+            if ($img && $img['error'] === UPLOAD_ERR_OK) {
+                if ($img['size'] > 8 * 1048576) throw new RuntimeException('Logo is larger than 8 MB.');
+                $mime = (new finfo(FILEINFO_MIME_TYPE))->file($img['tmp_name']);
+                if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) throw new RuntimeException('Logos must be PNG, JPEG or WebP images.');
+                $src = $img['tmp_name'];
+            } else {
+                $apps = load_apps();
+                $i = find_app($apps, (string)($_POST['id'] ?? ''));
+                if ($i !== null) $src = storage_path($apps[$i]['logo'] ?? '');
+            }
+            if (!$src) throw new RuntimeException('No image to preview.');
+            $p = art_preview($src, $mode);
+            if (!$p) throw new RuntimeException('The image could not be read.');
+            header('Content-Type: ' . $p[1]);
+            header('Cache-Control: no-store');
+            header('X-Art-Kind: ' . $p[2]);
+            header('X-Content-Type-Options: nosniff');
+            echo $p[0];
+            exit;
         }
 
         case 'delete': {
@@ -201,6 +265,7 @@ try {
                 save_apps($apps);
                 trash_file($a['file'] ?? null);
                 trash_file($a['logo'] ?? null);
+                foreach (art_files_of($a) as $f) trash_file($f);
             });
             json_out(['ok' => true]);
         }

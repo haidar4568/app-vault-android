@@ -58,18 +58,10 @@ if ($ok) {
     purge_uploads();
     $st = stats();
     foreach (load_apps() as $a) {
-        $apk = storage_path($a['file'] ?? '');
+        $row = admin_app($a, $st);
+        $apps[] = $row;
+        $size = $row['size'];
         $logo = storage_path($a['logo'] ?? '');
-        $size = $apk ? filesize($apk) : 0;
-        $apps[] = [
-            'id' => $a['id'], 'name' => $a['name'] ?? '', 'version' => $a['version'] ?? '',
-            'versionCode' => $a['versionCode'] ?? '', 'package' => $a['package'] ?? '',
-            'size' => $size, 'missing' => !$apk,
-            'apk' => $apk ? 'storage/' . $a['file'] : '',
-            'logo' => $logo ? 'storage/' . $a['logo'] : '',
-            'downloads' => (int)($st[$a['id']] ?? 0),
-            'updated' => (int)($a['updated'] ?? ($apk ? filemtime($apk) : 0)),
-        ];
         $totals['apps']++;
         $totals['bytes'] += $size + ($logo ? filesize($logo) : 0);
         $totals['downloads'] += (int)($st[$a['id']] ?? 0);
@@ -158,9 +150,20 @@ if ($ok) {
         <div class="up-actions"><button class="btn ghost sm" type="button" id="up-cancel">Cancel upload</button><button class="btn gold sm" type="button" id="up-retry" hidden>Retry</button></div>
       </div>
       <div class="ed-grid">
-        <div class="logo-pick" id="logo-pick" tabindex="0" role="button" aria-label="Choose logo">
-          <input type="file" id="f-logo" accept="image/png,image/jpeg,image/webp" hidden>
-          <img id="logo-img" alt="" hidden><span id="logo-ph">Logo</span><small>Replace</small>
+        <div class="art-col">
+          <div class="logo-pick" id="logo-pick" tabindex="0" role="button" aria-label="Choose logo">
+            <input type="file" id="f-logo" accept="image/png,image/jpeg,image/webp" hidden>
+            <img id="logo-img" alt="Store preview of the logo" hidden><span id="logo-ph">Logo</span><small>Replace image</small>
+          </div>
+          <label class="field art-field"><span>Artwork</span>
+            <select id="f-art">
+              <option value="auto" title="Recommended: removes black or transparent padding when it is safe">Auto</option>
+              <option value="fill" title="Always fill the rounded tile">Fill tile</option>
+              <option value="fit" title="Always show the whole logo with a margin">Whole logo</option>
+              <option value="original" title="Show the image exactly as uploaded">Original</option>
+            </select>
+          </label>
+          <small class="art-note" id="art-note" aria-live="polite"></small>
         </div>
         <div class="ed-fields">
           <label class="field"><span>App name</span><input id="f-name" maxlength="80" required></label>
@@ -171,12 +174,13 @@ if ($ok) {
           <label class="field"><span>Package name</span><input id="f-package" placeholder="Detected from APK" autocapitalize="off" spellcheck="false"></label>
         </div>
       </div>
+      <label class="pub" id="pub-row"><input type="checkbox" id="f-pub" checked><span><b>Published</b><small>Visible in the store and in the Android app. Untick to keep it as a hidden draft.</small></span></label>
       <p class="hint" id="ed-hint"></p>
       <p class="alert" id="ed-error" role="alert" hidden></p>
     </div>
     <footer class="sheet-f">
       <button class="btn ghost" type="button" data-close>Close</button>
-      <button class="btn gold" type="submit" id="ed-save">Save app</button>
+      <button class="btn gold" type="submit" id="ed-save">Publish app</button>
     </footer>
   </form>
 </dialog>

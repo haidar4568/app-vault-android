@@ -26,6 +26,8 @@ final class CardAdapter extends BaseAdapter {
     }
 
     static final float ZOOM = 1.06f;
+    /** Logo tile corner radius as a fraction of its side (same as the website's 22%). */
+    static final float CORNER = 0.22f;
 
     private final LayoutInflater inflater;
     private final ImageLoader images;
@@ -51,7 +53,7 @@ final class CardAdapter extends BaseAdapter {
     void setLogoSize(int px) {
         if (px == logoPx) return;
         logoPx = px;
-        radius = px * 0.22f;
+        radius = px * CORNER;
         notifyDataSetChanged();
     }
 
@@ -100,7 +102,7 @@ final class CardAdapter extends BaseAdapter {
         if (badge != null) h.badge.setText(badge);
         h.initial.setText(a.name.isEmpty() ? "?" : a.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
         if (a.logoUrl != null && logoPx > 0) {
-            images.load(a.logoUrl, h.logo, logoPx);
+            images.load(a.logoUrl, h.logo, logoPx, CORNER);
         } else {
             h.logo.setTag(R.id.tag_logo, null);
             h.logo.setImageDrawable(null);

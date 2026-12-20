@@ -47,14 +47,21 @@ final class ImageLoader {
         pool.execute(this::trimDisk);
     }
 
-    void load(String url, ImageView view, int sizePx) {
+    /**
+     * Shows the logo cover-style with rounded corners ({@code corner} = radius / side). A logo already in memory is
+     * set at once, so redrawing the grid after a catalogue refresh never flashes or reloads anything.
+     */
+    void load(String url, ImageView view, int sizePx, float corner) {
         String key = url + "@" + sizePx;
-        view.setTag(R.id.tag_logo, key);
         Bitmap b = mem.get(key);
         if (b != null) {
-            view.setImageBitmap(b);
+            Object cur = view.getDrawable();
+            boolean same = key.equals(view.getTag(R.id.tag_logo)) && cur instanceof RoundedArt && ((RoundedArt) cur).bitmap() == b;
+            view.setTag(R.id.tag_logo, key);
+            if (!same) view.setImageDrawable(new RoundedArt(b, corner));
             return;
         }
+        view.setTag(R.id.tag_logo, key);
         view.setImageDrawable(null);
         pool.execute(() -> {
             Bitmap bmp = fetch(url, sizePx);
@@ -62,7 +69,7 @@ final class ImageLoader {
             mem.put(key, bmp);
             main.post(() -> {
                 if (key.equals(view.getTag(R.id.tag_logo))) {
-                    view.setImageBitmap(bmp);
+                    view.setImageDrawable(new RoundedArt(bmp, corner));
                     view.setAlpha(0f);
                     view.animate().alpha(1f).setDuration(140).start();
                 }

@@ -10,10 +10,14 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Editable;
@@ -24,6 +28,7 @@ import android.text.style.ForegroundColorSpan;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
@@ -35,9 +40,11 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -57,7 +64,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     private ViewGroup content;
     private GridView grid;
     private EditText search;
-    private View btnSearch, btnAbout, stateBox, stateSpin;
+    private View btnSearch, btnAbout, btnRefresh, stateBox, stateSpin;
     private TextView count, stateText, stateBtn, offline;
     // Overlay
     private View overlay, panel, dlProgress;
@@ -71,6 +78,24 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     private CardAdapter adapter;
     private SharedPreferences prefs;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    /** Catalogue requests only, so a slow network never delays the installed-apps check on {@link #io}. */
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    /** While the store is on screen it asks the server for changes this often (a 304 when nothing changed). */
+    static final long AUTO_REFRESH_MS = 60_000;
+    /** Coming back to the store after this long checks for changes straight away. */
+    static final long RESUME_REFRESH_MS = 5_000;
+    private final Runnable autoRefresh = new Runnable() {
+        @Override public void run() {
+            refresh(false);
+            ui.postDelayed(this, AUTO_REFRESH_MS);
+        }
+    };
+    private boolean manualPending, manualQueued;
+    private int carriedChanges = -1;   // new apps found by a request whose result is reported by the queued one
+    private long lastCheck;            // SystemClock.elapsedRealtime() of the last catalogue request
+    private int failuresInARow;
+    private ObjectAnimator refreshSpin;
     private final Map<String, Long> installed = new HashMap<>();
     private List<Catalog.App> all = new ArrayList<>();
 
@@ -102,7 +127,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
         List<Catalog.App> cached = catalog.cached();
         if (cached != null && !cached.isEmpty()) setApps(cached);
         else showState(true, getString(R.string.loading), false);
-        load();
+        refresh(false);
         handleIntent(getIntent());
     }
 
@@ -112,6 +137,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
         search = findViewById(R.id.search);
         btnSearch = findViewById(R.id.btn_search);
         btnAbout = findViewById(R.id.btn_about);
+        btnRefresh = findViewById(R.id.btn_refresh);
         count = findViewById(R.id.count);
         stateBox = findViewById(R.id.state);
         stateSpin = findViewById(R.id.state_spin);
@@ -166,7 +192,8 @@ public final class MainActivity extends Activity implements Downloads.Observer {
 
         btnSearch.setOnClickListener(v -> openSearch());
         btnAbout.setOnClickListener(v -> showAbout());
-        stateBtn.setOnClickListener(v -> load());
+        btnRefresh.setOnClickListener(v -> refresh(true));
+        stateBtn.setOnClickListener(v -> refresh(true));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s1, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s1, int a, int b, int c) { applyFilter(); }
@@ -192,31 +219,101 @@ public final class MainActivity extends Activity implements Downloads.Observer {
 
     /* ======================= catalogue ======================= */
 
-    private void load() {
-        if (loading) return;
+    /**
+     * Asks the server for catalogue changes. Automatic checks are silent; a manual refresh (button) spins the icon and
+     * reports the result. Only one request runs at a time: Refresh pressed while a check is running sends a new
+     * request as soon as that one ends (presses in between collapse into it). Downloads are never touched: they keep
+     * their own copy of the app they are fetching.
+     */
+    private void refresh(boolean manual) {
+        if (manual) spinRefresh(true);
+        if (loading) {
+            if (manual) manualQueued = true;
+            return;
+        }
         loading = true;
+        manualPending = manual;
+        lastCheck = SystemClock.elapsedRealtime();
         if (all.isEmpty()) showState(true, getString(R.string.loading), false);
-        io.execute(() -> {
+        net.execute(() -> {
             Catalog.Result r = catalog.fetch(ua);
-            runOnUiThread(() -> {
-                loading = false;
-                if (isFinishing()) return;
-                if (r.apps != null) {
-                    setApps(r.apps);
-                    offline.setVisibility(View.GONE);
-                } else if (r.notModified) {
-                    offline.setVisibility(View.GONE);
-                    refreshInstalled();
-                } else if (all.isEmpty()) {
-                    showState(false, r.error, true);
-                } else {
-                    offline.setText("Offline — showing saved apps");
-                    offline.setVisibility(View.VISIBLE);
-                    offline.postDelayed(() -> offline.setVisibility(View.GONE), 5000);
-                }
-            });
+            runOnUiThread(() -> onCatalog(r));
         });
     }
+
+    private void onCatalog(Catalog.Result r) {
+        loading = false;
+        boolean manual = manualPending;
+        manualPending = false;
+        if (isFinishing() || isDestroyed()) return;
+        int added = 0;
+        boolean firstLoad = all.isEmpty();
+        if (r.apps != null) {
+            Set<String> before = new HashSet<>();
+            for (Catalog.App a : all) before.add(a.id);
+            for (Catalog.App a : r.apps) if (!before.contains(a.id)) added++;
+        }
+        if (manualQueued) {           // Refresh was pressed after this request had left: ask again, report once
+            manualQueued = false;
+            if (r.apps != null) {
+                setApps(r.apps);
+                carriedChanges = Math.max(0, carriedChanges) + added;
+            }
+            refresh(true);
+            return;
+        }
+        spinRefresh(false);
+        int carried = carriedChanges;
+        carriedChanges = -1;
+        if (r.apps != null || (r.notModified && carried >= 0)) {
+            failuresInARow = 0;
+            if (r.apps != null) setApps(r.apps); else refreshInstalled();
+            int n = added + Math.max(0, carried);
+            if (manual) status(n > 0 ? "Updated · " + n + (n == 1 ? " new app" : " new apps") : "Updated", true);
+            else if (n > 0 && !firstLoad) status(n == 1 ? "1 new app" : n + " new apps", false);
+        } else if (r.notModified) {
+            failuresInARow = 0;
+            refreshInstalled();
+            if (manual) status("Up to date", true);
+        } else if (all.isEmpty()) {
+            showState(false, r.error, true);
+        } else {
+            // Keep showing the saved catalogue. Automatic checks only mention it once, not every minute.
+            failuresInARow++;
+            if (manual) status("Couldn't refresh. " + r.error, false);
+            else if (failuresInARow == 1) status("Offline — showing saved apps", false);
+        }
+    }
+
+    /** Small, self-hiding message at the bottom of the store (no focus change, no dialog). */
+    private void status(String text, boolean ok) {
+        offline.setText(ok ? "\u2713  " + text : text);
+        offline.setVisibility(View.VISIBLE);
+        offline.removeCallbacks(hideStatus);
+        offline.postDelayed(hideStatus, ok ? 2500 : 5000);
+    }
+
+    private final Runnable hideStatus = () -> offline.setVisibility(View.GONE);
+
+    private void spinRefresh(boolean on) {
+        if (on) {
+            if (refreshSpin == null) {
+                refreshSpin = ObjectAnimator.ofFloat(btnRefresh, View.ROTATION, 0f, 360f);
+                refreshSpin.setDuration(850);
+                refreshSpin.setRepeatCount(ValueAnimator.INFINITE);
+                refreshSpin.setInterpolator(new LinearInterpolator());
+            }
+            if (!refreshSpin.isStarted()) refreshSpin.start();
+            btnRefresh.setActivated(true);
+        } else if (refreshSpin != null && refreshSpin.isStarted()) {
+            refreshSpin.cancel();
+            btnRefresh.animate().rotation(btnRefresh.getRotation() > 180 ? 360f : 0f).setDuration(160)
+                    .withEndAction(() -> btnRefresh.setRotation(0f)).start();
+            btnRefresh.setActivated(false);
+        }
+    }
+
+    boolean isRefreshing() { return loading; }
 
     private void setApps(List<Catalog.App> apps) {
         boolean first = all.isEmpty();
@@ -238,13 +335,16 @@ public final class MainActivity extends Activity implements Downloads.Observer {
             }
         }
         boolean hadFocus = grid.hasFocus();
+        int oldPos = grid.getSelectedItemPosition();
         adapter.setItems(shown);
         if (all.isEmpty() && !loading) showState(false, "No apps are available yet.", false);
         else if (shown.isEmpty() && !all.isEmpty()) showState(false, "No apps match “" + q + "”", false);
         else if (!all.isEmpty()) stateBox.setVisibility(View.GONE);
         if (hadFocus && !shown.isEmpty()) {
+            // Stay on the same app when others are added or removed; if it was removed, stay at the same place.
             int i = indexOf(lastFocusedId);
-            grid.setSelection(i < 0 ? 0 : i);
+            if (i < 0) i = Math.max(0, Math.min(oldPos, shown.size() - 1));
+            grid.setSelection(i);
         }
     }
 
@@ -345,6 +445,16 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     private void openSearch() {
         search.setVisibility(View.VISIBLE);
         btnSearch.setVisibility(View.GONE);
+        if (getResources().getConfiguration().screenWidthDp < 600) {
+            // Phones: the field takes the free space of the bar (the app count and Refresh step aside meanwhile).
+            btnRefresh.setVisibility(View.GONE);
+            count.setVisibility(View.GONE);
+            android.widget.LinearLayout.LayoutParams lp = (android.widget.LinearLayout.LayoutParams) search.getLayoutParams();
+            lp.width = 0;
+            lp.weight = 1;
+            lp.leftMargin = Math.round(10 * getResources().getDisplayMetrics().density);
+            search.setLayoutParams(lp);
+        }
         grid.setNextFocusUpId(R.id.search);
         search.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -358,6 +468,8 @@ public final class MainActivity extends Activity implements Downloads.Observer {
             boolean had = search.hasFocus();
             search.setVisibility(View.GONE);
             btnSearch.setVisibility(View.VISIBLE);
+            btnRefresh.setVisibility(View.VISIBLE);
+            count.setVisibility(View.VISIBLE);
             grid.setNextFocusUpId(R.id.btn_search);
             if (had) btnSearch.requestFocus();
         }
@@ -479,8 +591,9 @@ public final class MainActivity extends Activity implements Downloads.Observer {
         if (a.logoUrl != null) {
             Bitmap b = images.peek(a.logoUrl, size);
             if (b == null) b = images.peek(a.logoUrl, adapter.logoSize());
-            images.load(a.logoUrl, dlLogo, size);
-            if (b != null && dlLogo.getDrawable() == null) dlLogo.setImageBitmap(b);
+            float corner = 24 * getResources().getDisplayMetrics().density / size;   // matches bg_logo's 24dp corners
+            images.load(a.logoUrl, dlLogo, size, corner);
+            if (b != null && dlLogo.getDrawable() == null) dlLogo.setImageDrawable(new RoundedArt(b, corner));
         } else {
             dlLogo.setImageDrawable(null);
             dlLogo.setTag(R.id.tag_logo, null);
@@ -651,7 +764,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
                     if (t.failure == HttpDownloader.Failure.NOT_FOUND) {
                         downloads.clear(true);
                         closeOverlay();
-                        load();
+                        refresh(false);
                     } else {
                         Catalog.App fresh = findApp(t.app.id);
                         if (fresh != null && !fresh.apkUrl.equals(t.app.apkUrl)) { downloads.clear(true); startDownload(fresh); }
@@ -788,7 +901,10 @@ public final class MainActivity extends Activity implements Downloads.Observer {
         downloads.addObserver(this);
         Downloads.Task t = downloads.current();
         if (t != null && mode != Mode.NONE && mode != Mode.ABOUT && mode != Mode.INSTALLED) showTask(t);
-        if (System.currentTimeMillis() - catalog.lastFetch() > 30_000 && !all.isEmpty()) load();
+        // Back in the store: check for new and updated apps now, then every minute while it stays on screen.
+        if (lastCheck == 0 || SystemClock.elapsedRealtime() - lastCheck > RESUME_REFRESH_MS) refresh(false);
+        ui.removeCallbacks(autoRefresh);
+        ui.postDelayed(autoRefresh, AUTO_REFRESH_MS);
     }
 
     @Override protected void onResume() {
@@ -801,6 +917,7 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     @Override protected void onStop() {
         downloads.uiVisible = false;
         downloads.removeObserver(this);
+        ui.removeCallbacks(autoRefresh);   // no background requests while the store is not visible
         super.onStop();
     }
 
@@ -871,7 +988,10 @@ public final class MainActivity extends Activity implements Downloads.Observer {
     }
 
     @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        if (refreshSpin != null) refreshSpin.cancel();
         io.shutdownNow();
+        net.shutdownNow();
         super.onDestroy();
     }
 }
