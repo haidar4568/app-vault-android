@@ -34,7 +34,7 @@ final class Catalog {
     static volatile String apiUrl = API;
 
     static final class App {
-        String id, name, version, pkg, apkUrl, logoUrl, fileName;
+        String id, name, version, pkg, apkUrl, logoUrl, fileName, category = "";
         long versionCode = -1, size, updated;
 
         static App fromJson(JSONObject o) throws JSONException {
@@ -43,6 +43,7 @@ final class Catalog {
             a.name = o.optString("name", "App");
             a.version = o.optString("version", "");
             a.pkg = o.optString("package", "");
+            a.category = o.optString("category", "");   // 2.2; the array itself is already in the manual order
             a.versionCode = o.isNull("versionCode") ? -1 : o.optLong("versionCode", -1);
             a.size = o.optLong("size", -1);
             a.updated = o.optLong("updated", 0);
@@ -58,7 +59,7 @@ final class Catalog {
             o.put("id", id).put("name", name).put("version", version).put("package", pkg)
                     .put("versionCode", versionCode < 0 ? JSONObject.NULL : versionCode).put("size", size)
                     .put("updated", updated).put("fileName", fileName).put("apk", apkUrl)
-                    .put("logo", logoUrl == null ? JSONObject.NULL : logoUrl);
+                    .put("logo", logoUrl == null ? JSONObject.NULL : logoUrl).put("category", category);
             return o;
         }
 

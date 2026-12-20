@@ -1,5 +1,5 @@
 <?php
-/* JSON API. Public: apps, hit. Admin (session + X-CSRF header): limits, upload_*, save, publish, art_preview, delete, direct. */
+/* JSON API. Public: apps, hit. Admin (session + X-CSRF header): limits, list, upload_*, save, order, publish, art_preview, delete, direct. */
 declare(strict_types=1);
 
 $action = (string)$_GET['api'];
@@ -48,6 +48,12 @@ function upload_token(): string {
     $t = (string)($_GET['upload'] ?? $_POST['upload'] ?? '');
     if (!preg_match('/^[a-f0-9]{32}$/', $t) || !is_file(upload_meta_path($t))) json_out(['error' => 'Upload not found or expired. Please start again.', 'gone' => true], 404);
     return $t;
+}
+/** The current order as the admin panel needs it after any change: apps (id, position, category) and the base. */
+function order_state(): array {
+    $apps = load_apps();
+    return ['base' => order_fingerprint($apps),
+        'positions' => array_map(fn($a) => ['id' => $a['id'], 'position' => (int)($a['sort_order'] ?? 0), 'category' => clean_category($a['category'] ?? '')], $apps)];
 }
 function body_json(): array {
     $d = json_decode((string)file_get_contents('php://input'), true);
@@ -152,6 +158,7 @@ try {
             $id = (string)($_POST['id'] ?? '');
             $publish = !isset($_POST['published']) || $_POST['published'] === '1';
             $artMode = (string)($_POST['art'] ?? 'auto');
+            $category = isset($_POST['category']) ? clean_category($_POST['category']) : null;
             if (!in_array($artMode, JC_ART_MODES, true)) throw new RuntimeException('Unknown artwork mode.');
 
             // Validate the completed APK *before* touching the catalogue: the old APK stays live until this passes.
@@ -163,7 +170,7 @@ try {
                 if (!is_file($part) || filesize($part) !== (int)$m['size']) throw new RuntimeException('The APK upload is not complete yet.');
                 if ($problem = apk_problem($part)) { @unlink($part); @unlink(upload_meta_path($token)); throw new RuntimeException($problem); }
             }
-            $result = with_lock(function () use ($id, $name, $version, $vcode, $package, $token, $publish, $artMode) {
+            $result = with_lock(function () use ($id, $name, $version, $vcode, $package, $token, $publish, $artMode, $category) {
                 $apps = load_apps();
                 $index = $id !== '' ? find_app($apps, $id) : null;
                 if ($id !== '' && $index === null) throw new RuntimeException('This app no longer exists.');
@@ -195,14 +202,53 @@ try {
                 $a['published'] = $publish;
                 if ($publish && !$wasPublished) $a['publishedAt'] = time();
                 $a['updated'] = time();
+                // Position: an update keeps it; a new app (or one moved to another category) goes to the bottom.
+                $oldCat = clean_category($a['category'] ?? '');
+                if ($category !== null) { if ($category === '') unset($a['category']); else $a['category'] = $category; }
+                if ($index === null || clean_category($a['category'] ?? '') !== $oldCat) $a['sort_order'] = next_sort_order($apps) + 0.5;
                 if ($index === null) $apps[] = $a; else $apps[$index] = $a;
-                save_apps($apps);
+                $saved = save_apps($apps);
+                $a = $saved[find_app($saved, $a['id'])];
                 // Files still used by the new record (same logo, same art) are kept.
                 $keep = array_merge([$a['file'], $a['logo']], art_files_of($a));
                 foreach (array_unique($oldFiles) as $f) if (!in_array($f, $keep, true)) trash_file($f);
                 return $a;
             });
-            json_out(['ok' => true, 'app' => admin_app($result)]);
+            json_out(['ok' => true, 'app' => admin_app($result)] + order_state());
+        }
+
+        case 'list': {
+            // The admin list as the dashboard shows it, so the panel can refresh itself without reloading the page.
+            $st = stats();
+            json_out(['apps' => array_map(fn($a) => admin_app($a, $st), load_apps())] + order_state());
+        }
+
+        case 'order': {
+            // Saves the manual order: {order:[ids in display order], categories:[names in order], base:fingerprint}.
+            // "base" is the order the administrator started from; if anyone changed the catalogue since, nothing is
+            // saved and the panel reloads, so two people reordering at once can never mix their changes.
+            if ($method !== 'POST') json_out(['error' => 'POST required'], 405);
+            $b = body_json();
+            $ids = array_values(array_map('strval', is_array($b['order'] ?? null) ? $b['order'] : []));
+            $cats = array_values(array_map('clean_category', is_array($b['categories'] ?? null) ? $b['categories'] : []));
+            $base = (string)($b['base'] ?? '');
+            $res = with_lock(function () use ($ids, $cats, $base) {
+                $apps = load_apps();
+                if (!hash_equals(order_fingerprint($apps), $base)) return null;
+                $current = array_column($apps, 'id');
+                $sortedA = $current; sort($sortedA);
+                $sortedB = $ids; sort($sortedB);
+                if ($sortedA !== $sortedB || count(array_unique($ids)) !== count($ids)) return null;
+                if (count(array_unique($cats)) !== count($cats) || array_diff(used_categories($apps), $cats)) throw new RuntimeException('The category list is incomplete. Reload the page and try again.');
+                $pos = array_flip($ids);
+                foreach ($apps as &$a) $a['sort_order'] = $pos[$a['id']] + 1;
+                unset($a);
+                write_json(JC_CATS, ['order' => $cats]);
+                save_apps($apps);
+                return true;
+            });
+            if ($res === null) json_out(['error' => 'The catalogue was changed in another window or by another administrator. The latest order has been loaded; please make your changes again.', 'conflict' => true] + order_state(), 409);
+            json_out(['ok' => true] + order_state());
         }
 
         case 'publish': {
@@ -222,7 +268,7 @@ try {
                 }
                 return $apps[$i];
             });
-            json_out(['ok' => true, 'app' => admin_app($result)]);
+            json_out(['ok' => true, 'app' => admin_app($result)] + order_state());
         }
 
         case 'art_preview': {
@@ -267,7 +313,7 @@ try {
                 trash_file($a['logo'] ?? null);
                 foreach (art_files_of($a) as $f) trash_file($f);
             });
-            json_out(['ok' => true]);
+            json_out(['ok' => true] + order_state());
         }
 
         case 'direct': {

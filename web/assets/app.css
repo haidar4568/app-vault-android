@@ -93,7 +93,7 @@ button,input{font:inherit;color:inherit}
 .muted{color:var(--muted)}
 
 /* ---------- login ---------- */
-.login{display:grid;place-items:center;min-height:100vh;padding:20px}
+.login{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:20px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
 .login-card{width:min(400px,100%);padding:32px 28px;border-radius:20px;background:linear-gradient(165deg,#1a1917,#111113);border:1px solid var(--line2);text-align:center}
 .login-card h1{margin:12px 0 2px;font-size:24px;font-weight:600}
 .login-card h1 b{background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -117,8 +117,9 @@ button,input{font:inherit;color:inherit}
 .toolbar{display:flex;gap:12px;align-items:center;margin:20px 0 12px}
 .adm-search{flex:1;width:auto;max-width:420px}
 .toolbar .btn{margin-left:auto}
+.toolbar .btn+.btn{margin-left:0}
 .list{display:flex;flex-direction:column;gap:8px}
-.row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 12px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.row{display:grid;grid-template-columns:36px 56px minmax(0,1fr) auto 32px;gap:14px;align-items:center;padding:10px 12px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
 .row:hover{border-color:var(--line2)}
 .row .lg{width:56px;height:56px;border-radius:13px;object-fit:cover;background:#0c0c0d;border:1px solid #201e1a}
 .row .lg.ph{display:grid;place-items:center;font-size:22px}
@@ -133,32 +134,91 @@ button,input{font:inherit;color:inherit}
 .chip{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:650;letter-spacing:.3px;vertical-align:2px}
 .chip.draft{background:#2a2418;border:1px solid #5a4a25;color:var(--gold-hi)}
 .chip.live{background:#14241a;border:1px solid #2c5236;color:var(--ok)}
+.chip.cat{background:#1a1916;border:1px solid var(--line2);color:var(--muted);font-weight:600;max-width:16em;overflow:hidden;text-overflow:ellipsis;vertical-align:-2px}
+
+/* ---------- manual order (2.2): ▲ ▼ on the left of every card, drag handle on the right, saved automatically ---------- */
+.toolbar .order-state{margin-left:auto;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.toolbar .order-state:empty{display:none}
+.toolbar .order-state+.btn{margin-left:0}
+.order-state.busy{color:var(--gold-hi)}
+.order-state.ok{color:var(--ok)}
+.order-state.err{color:var(--bad);white-space:normal}
+.mv{display:flex;flex-direction:column;gap:4px}
+.arr{display:grid;place-items:center;width:36px;height:26px;padding:0;border-radius:9px;border:1px solid var(--line2);background:transparent;color:var(--gold);cursor:pointer;transition:border-color .15s,background .15s,color .15s;touch-action:manipulation}
+.arr svg{width:17px;height:17px;stroke-width:2.4}
+.arr:hover:not([disabled]),.arr:focus-visible{border-color:var(--gold);background:#1d1a14;color:var(--gold-hi);outline:none}
+.arr:active:not([disabled]){background:#2a2418}
+.arr[disabled]{color:var(--dim);border-color:var(--line);opacity:.45;cursor:default}
+.grip{display:grid;place-items:center;width:32px;height:44px;padding:0;border:0;border-radius:10px;background:none;color:var(--muted);cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.grip svg{width:20px;height:20px;fill:currentColor;stroke:none}
+.grip:hover:not([disabled]),.grip:focus-visible{color:var(--gold-hi);background:#1d1a14;outline:none;box-shadow:inset 0 0 0 1px #5a4a25}
+.grip[disabled]{opacity:.3;cursor:default}
+.list.grouped{gap:14px}
+.grp{display:flex;flex-direction:column;gap:8px;border-radius:16px}
+.grp-h{display:flex;align-items:center;gap:10px;padding:0 2px 0 12px;min-height:36px;color:var(--gold-hi)}
+.grp-h .mv{flex-direction:row}
+.grp-h .arr{width:32px;height:26px}
+.grp-h b{font-size:14.5px;letter-spacing:.2px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp-h .grp-n{font-size:12px;color:var(--dim);margin-right:auto;white-space:nowrap}
+.grp-items{display:flex;flex-direction:column;gap:8px}
+.is-dragging,.is-dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
+.dragging{position:relative;z-index:3;will-change:transform}
+.row.dragging{background:#1c1a16;box-shadow:0 16px 38px rgba(0,0,0,.6),0 0 0 1px var(--gold)}
+.grp.dragging{background:var(--bg);box-shadow:0 16px 38px rgba(0,0,0,.6),0 0 0 1px var(--gold)}
+.dropped{animation:dropped .7s ease-out}
+@keyframes dropped{from{box-shadow:0 0 0 2px var(--gold)}to{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.dropped{animation:none}}
+.toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));z-index:20;max-width:calc(100vw - 32px);padding:11px 18px;border-radius:12px;border:1px solid #5a4a25;background:#1a1712;color:var(--gold-hi);font-size:14px;box-shadow:0 12px 30px rgba(0,0,0,.5);transform:translate(-50%,30px);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
 .pub{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);cursor:pointer}
 .pub input{width:20px;height:20px;margin:1px 0 0;accent-color:#d9b45f;flex:none}
 .pub b{display:block;font-weight:650}
 .pub small{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)}
 @media (max-width:760px){
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .row{grid-template-columns:48px minmax(0,1fr)}
+  .row{grid-template-columns:40px 48px minmax(0,1fr) 30px;column-gap:10px;row-gap:8px}
   .row .lg{width:48px;height:48px}
-  .row .acts{grid-column:1/-1}
+  .row .mv{grid-row:1/3;align-self:stretch;justify-content:center}
+  .row .arr{width:40px;height:44px}
+  .row .acts{grid-column:2/-1;grid-row:2}
+  .row .grip{grid-column:4;grid-row:1;width:30px}
+  .row .t{font-size:14.5px}
+  .row .s{flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:4px 10px}
+  .row .s span{flex:none}
+  .row .s .pkg,.row .s span:nth-child(4){display:none}
+  .row .acts .btn{min-width:0;padding:0 6px}
+  /* save status floats above the bottom edge instead of pushing the list down */
+  .toolbar .order-state{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));z-index:20;transform:translateX(-50%);max-width:calc(100vw - 24px);margin:0;padding:8px 14px;border-radius:99px;border:1px solid #5a4a25;background:#1a1712;box-shadow:0 10px 26px rgba(0,0,0,.5);font-size:13px}
   .row .acts .btn{flex:1}
   .adm-nav .btn{padding:0 10px}
   .adm-bar .tag{display:none}
 }
-@media (max-width:520px){.toolbar .btn{padding:0 12px}.adm-bar .word{display:none}}
+@media (max-width:520px){.toolbar .btn{padding:0 12px}.adm-bar .word{display:none}
+  .row .s span:nth-child(3){display:none}
+  .toolbar{gap:8px}
+  .grp-h .arr{width:40px;height:34px}
+}
 
 /* ---------- dialogs ---------- */
-dialog.sheet{width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;border-radius:18px;border:1px solid var(--line2);background:linear-gradient(170deg,#191816,#111113 40%);color:var(--text);overflow:auto}
+/* 2.2: header / scrolling body / fixed action bar. The sheet is never taller than the part of the screen that is
+   really visible (dvh, and --vvh from visualViewport when the keyboard is open), so Save is always reachable. */
+dialog.sheet{width:min(640px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(var(--vvh,100dvh) - 24px);padding:0;border-radius:18px;border:1px solid var(--line2);background:linear-gradient(170deg,#191816,#111113 40%);color:var(--text);overflow:hidden;overscroll-behavior:contain}
+dialog.sheet[open]{display:flex;flex-direction:column}
 dialog.sheet.small{width:min(420px,calc(100vw - 24px))}
 dialog::backdrop{background:rgba(0,0,0,.72)}
-.sheet form{margin:0}
-.sheet-h{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.sheet form{margin:0;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;max-height:inherit}
+.sheet-h,.sheet-f{flex:none}
+.sheet-b{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.sheet-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.sheet-h h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet-h h2{margin:0;font-size:18px;font-weight:650}
 .x{width:34px;height:34px;border-radius:9px;border:1px solid var(--line2);background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--muted)}
 .sheet-b{padding:18px 20px}
 .sheet-b p{margin:0;color:var(--muted)}
-.sheet-f{display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;border-top:1px solid var(--line)}
+.sheet-f{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:12px 20px;padding-bottom:max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#121213;box-shadow:0 -10px 24px rgba(0,0,0,.35)}
+.btn.busy{pointer-events:none}
+.btn.busy::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 .drop{display:flex;align-items:center;gap:14px;padding:16px;border-radius:14px;border:1.5px dashed var(--line2);background:var(--bg2);cursor:pointer;transition:border-color .15s,background .15s}
 .drop:hover,.drop.over{border-color:var(--gold);background:#16140f}
 .drop.has{border-style:solid}
@@ -187,10 +247,56 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 .logo-pick small{position:absolute;bottom:0;left:0;right:0;padding:4px;background:rgba(0,0,0,.66);font-size:11px;text-align:center;color:var(--gold-hi);opacity:0;transition:opacity .15s}
 .logo-pick:hover small,.logo-pick:focus-visible small{opacity:1}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media (max-width:560px){
-  .ed-grid{grid-template-columns:1fr}
-  .logo-pick{width:112px;height:112px;margin:0 auto}
-  .art-col{align-items:center;text-align:center}
-  .art-field{width:100%;max-width:260px}
-  dialog.sheet{max-height:calc(100vh - 12px);width:calc(100vw - 12px)}
+/* Phones: the editor becomes a full-screen sheet that follows the visible viewport (keyboard, browser bars). */
+@media (max-width:600px){
+  dialog.sheet:not(.small){position:fixed;inset:0 auto auto 0;top:var(--vvt,0px);margin:0;width:100%;height:100vh;height:var(--vvh,100dvh);max-height:none;border:0;border-radius:0}
+  dialog.sheet:not(.small) form{max-height:none;height:100%}
+  dialog.sheet.small{width:calc(100vw - 24px)}
+  .sheet-h{padding:10px 12px 10px 16px;padding-top:max(10px,env(safe-area-inset-top))}
+  .sheet-h h2{font-size:16.5px}
+  .sheet-b{padding:12px 14px 16px}
+  .sheet-f{padding:10px 14px;padding-bottom:max(10px,env(safe-area-inset-bottom));gap:8px}
+  .sheet-f .btn{flex:1;height:44px;padding:0 12px}
+  .sheet-f .btn.gold{flex:2}
+  .drop{gap:12px;padding:10px 12px;border-radius:12px}
+  .drop-ic{width:36px;height:36px;border-radius:10px}
+  .drop-t b{font-size:14.5px}
+  .drop-t span{font-size:12px;line-height:1.35}
+  .up{margin-top:10px;padding:10px 12px}
+  .up-row b{font-size:18px;min-width:52px}
+  .up-actions .btn{flex:1}
+  .ed-grid{grid-template-columns:1fr;gap:12px;margin-top:12px}
+  .art-col{display:grid;grid-template-columns:88px minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:12px;row-gap:4px;align-items:start;text-align:left}
+  .logo-pick{grid-row:1/3;width:88px;height:88px;margin:0}
+  .logo-pick small{opacity:1;font-size:10px;padding:3px}
+  .art-field{width:100%;max-width:none;margin:0}
+  .field{margin-bottom:10px}
+  .pub{margin-top:6px;padding:10px 12px}
+  .pub small{font-size:12px}
+  .field input,.field select{height:44px}
 }
+/* Short screens (phones in landscape): full-screen sheet as well, compact chrome, two columns kept. */
+@media (max-height:500px) and (min-width:601px){
+  dialog.sheet:not(.small){position:fixed;inset:0 auto auto 0;top:var(--vvt,0px);margin:0;width:100%;height:100vh;height:var(--vvh,100dvh);max-height:none;border:0;border-radius:0}
+  dialog.sheet:not(.small) form{max-height:none;height:100%}
+  .sheet-h{padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left))}
+  .sheet-b{padding:10px max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left))}
+  .sheet-f{padding:8px max(16px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .ed-grid{margin-top:10px}
+  .logo-pick{width:104px;height:104px}
+  .ed-grid{grid-template-columns:104px minmax(0,1fr)}
+}
+@media (max-width:600px){
+  .adm-main{padding-top:12px}
+  .stats{gap:8px}
+  .stat{padding:9px 12px;border-radius:12px}
+  .stat .k{font-size:11px}
+  .stat b{font-size:18px;margin-top:2px}
+  .stat small{font-size:11px}
+  .toolbar{margin:12px 0 10px}
+  .row{padding:8px 10px;gap:10px}
+}
+/* No zoom-on-focus on iPhone (inputs below 16px make Safari zoom and scroll sideways). */
+@media (max-width:760px),(pointer:coarse){.field input,.field select,.search input{font-size:16px}}
+body{overflow-x:clip}   /* clip (not hidden): keeps the sticky bars working */
+html:has(dialog[open]){overflow:hidden}

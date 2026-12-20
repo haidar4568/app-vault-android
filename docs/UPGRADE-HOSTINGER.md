@@ -1,4 +1,4 @@
-# JC App Store 2.1.0 — Hostinger upgrade, move, backup and rollback (reference)
+# JC App Store 2.2.0 — Hostinger upgrade, move, backup and rollback (reference)
 
 For the click-by-click version, see **HOSTINGER-STEP-BY-STEP.md**.
 
@@ -14,12 +14,13 @@ For the click-by-click version, see **HOSTINGER-STEP-BY-STEP.md**.
 
 ```
 public_html/
-├── jcappstore/                ← JC-App-Store-website-2.1.0.zip (code) + your data
+├── jcappstore/                ← JC-App-Store-website-2.2.0.zip (code) + your data
 │   ├── index.php  .htaccess
 │   ├── inc/                   code (blocked from the web)
 │   ├── assets/                CSS, JS, icons
 │   └── storage/               YOUR DATA: APKs, logos, apps.json, password.txt, stats.json, backups/
 │                              2.1 adds: logo display files (*.webp/png), art.json (private)
+│                              2.2 adds: categories.json (private, category order)
 └── apps1/                     ← JC-App-Store-apps1-redirect.zip (forwarder only)
     ├── .htaccess              302/307 → https://jclicktv.com/jcappstore/<same path and query>
     └── index.php              same, for servers without mod_rewrite
@@ -29,7 +30,38 @@ The website code works in any folder: it uses only relative links, and the admin
 cookie is scoped to the folder it runs in. Only the Android app has the address built in
 (`Catalog.BASE`).
 
-## What 2.1 changes on the server
+## What 2.2 changes on the server
+
+- **Program files only**, as before: extracting the 2.2.0 ZIP over `jcappstore/` replaces
+  `index.php`, `inc/`, `assets/` and `storage/.htaccess` (unchanged rules).
+- **Manual order.** Every entry in `storage/apps.json` gets `sort_order` (1…N, unique). The file
+  is also stored in that order, so 2.1 and 2.0.1 (which use the file order) show the same order
+  after a rollback. The first admin sign-in after the upgrade assigns the positions in today's
+  order, under the catalogue lock, after a backup to `storage/backups/` (only if anything is
+  missing or duplicated; afterwards it writes nothing). No app, file or download count is
+  touched.
+- **Categories (optional).** Entries may get `category` (up to 40 characters).
+  `storage/categories.json` keeps the category order; uncategorised apps come last unless the
+  administrator placed them. Like every file in `storage/`, it is blocked from the web.
+- **Every catalogue write** (save, publish, delete, order) goes through one function that sorts
+  by (category, sort_order) and renumbers 1…N, under an exclusive file lock, with an atomic
+  write (temporary file + rename). Duplicate positions are therefore impossible, and the order
+  survives restarts, updates and PHP version changes.
+- **New admin endpoints** (session + CSRF): `?api=list` (the admin list, used to refresh the
+  panel without reloading it) and `?api=order`: `{order:[ids], categories:[names],
+  base}`. `base` is a fingerprint of the order the administrator started from; if anything
+  changed since (another tab, another administrator, an upload or delete), the request gets
+  `409` and nothing is saved. The id list must match the catalogue exactly (no missing apps,
+  no duplicates).
+- **Catalogue API.** Apps are listed in the manual order, each with `position` and `category`,
+  plus a top-level `categories` list. Older apps ignore the new fields. Because the ETag is a
+  hash of the response, an order change makes open stores and apps reload the list.
+- **New uploads** get the last position (of their category); edits keep their position.
+- **Admin layout.** The editor and dialogs size themselves to the visible screen
+  (`100dvh` and the browser's visualViewport) with a fixed action bar that respects the
+  safe areas; no server change.
+
+## What 2.1 changed on the server
 
 - **Program files only.** Extracting the 2.1.0 ZIP over `jcappstore/` replaces `index.php`,
   `inc/`, `assets/` and `storage/.htaccess` (unchanged rules). It adds `inc/art.php`.
@@ -107,6 +139,14 @@ than 80 % of these limits (at most 16 MB per chunk).
 - `https://jclicktv.com/apps1/` jumps to `/jcappstore/`.
 - **Admin → Server check** shows **All good · Direct downloads with resume**.
 
+## Android app 2.2.0
+
+- **2.0.x / 2.1.0 → 2.2.0:** installs as a normal update (same package
+  `com.jclicktv.appvault`, same certificate `b5d381d8…d62846fd`, versionCode 5).
+- It shows the apps in the server's order (2.1.0 already did) and also searches categories.
+  Order changes arrive with the automatic check (about a minute) or the Refresh button; the
+  selected app keeps the focus when it moves.
+
 ## Android app 2.1.0
 
 - **2.0.x → 2.1.0:** installs as a normal update (same package `com.jclicktv.appvault`,
@@ -121,6 +161,12 @@ than 80 % of these limits (at most 16 MB per chunk).
   that no longer exists.
 - **JC App Store 2.0.0 → 2.0.1:** installs as a normal update (same package
   `com.jclicktv.appvault`, same certificate `b5d381d8…d62846fd`).
+
+## Rollback of 2.2 → 2.1.0
+
+Extract your backup ZIP (or `JC-App-Store-website-2.1.0.zip`) over `jcappstore/` with
+**Replace**. 2.1 keeps the manual order (file order) and ignores `sort_order`, `category` and
+`categories.json`, which can stay.
 
 ## Rollback of 2.1 → 2.0.1
 

@@ -1,13 +1,15 @@
-# Upgrade the store to JC App Store 2.1 in Hostinger hPanel: step by step
+# Upgrade the store to JC App Store 2.2 in Hostinger hPanel: step by step
 
 About 10 minutes. Your store stays at **https://jclicktv.com/jcappstore/** (admin:
-https://jclicktv.com/jcappstore/?admin).
+https://jclicktv.com/jcappstore/?admin). This works the same from 2.1.0 or 2.0.1.
 
 The upgrade only replaces program files. Your apps, logos, app details, download counts and admin
 password are in `jcappstore/storage`, and the ZIP contains nothing that could overwrite them.
-Every app that is in the store today stays published.
+Every app keeps its current place in the store. The first time you open the admin after the
+upgrade, each app is given a permanent position (1, 2, 3…) in exactly today's order; a backup of
+the catalogue is saved first in `storage/backups`.
 
-You need: `JC-App-Store-website-2.1.0.zip`.
+You need: `JC-App-Store-website-2.2.0.zip`.
 
 > ⚠️ Never delete or empty the `storage` folder.
 
@@ -17,72 +19,87 @@ You need: `JC-App-Store-website-2.1.0.zip`.
 
 1. Sign in at **hpanel.hostinger.com** → **Websites** → **Manage** next to **jclicktv.com**.
 2. Open **Files → File Manager** and double-click **public_html**.
-3. **Right-click jcappstore → Compress** → **.zip** → name it `jcappstore-backup-2.0.1` →
+3. **Right-click jcappstore → Compress** → **.zip** → name it `jcappstore-backup-2.1` →
    **Compress**.
-4. **Right-click `jcappstore-backup-2.0.1.zip` → Download**, and keep it on your computer.
+4. **Right-click `jcappstore-backup-2.1.zip` → Download**, and keep it on your computer.
 
 ## Step 2: Upload and extract the new files
 
 1. Stay in **public_html** (not inside jcappstore).
-2. Click **Upload → File** and choose `JC-App-Store-website-2.1.0.zip`. Wait for 100 %.
+2. Click **Upload → File** and choose `JC-App-Store-website-2.2.0.zip`. Wait for 100 %.
 3. **Right-click it → Extract**. Set the destination to **public_html** exactly. If a new
-   folder name such as `JC-App-Store-website-2.1.0` is suggested, clear it: the ZIP already
+   folder name such as `JC-App-Store-website-2.2.0` is suggested, clear it: the ZIP already
    contains the `jcappstore` folder.
 4. When asked about existing files, choose **Replace / Overwrite all**.
-5. Delete `JC-App-Store-website-2.1.0.zip` from public_html (keep your backup ZIP until you have
+5. Delete `JC-App-Store-website-2.2.0.zip` from public_html (keep your backup ZIP until you have
    finished testing).
+
+If your phone's browser still shows the old admin layout, reload the page once (the new files
+have new version numbers, so this is rarely needed).
 
 ## Step 3: Check it works (3 minutes)
 
 | Open | You should see |
 |---|---|
-| https://jclicktv.com/jcappstore/ | All your apps. **Downloader** now fills its rounded tile (no black border) |
-| https://jclicktv.com/jcappstore/?admin | Sign in with your **existing** password. Every app shows a green **Live** label |
+| https://jclicktv.com/jcappstore/ | All your apps, in the same order as before |
+| https://jclicktv.com/jcappstore/?admin | Sign in with your **existing** password. Each app card has ▲ ▼ arrows on the left and a ⋮⋮ handle on the right |
+| On your phone: admin → **Edit** on any app | **Cancel** and **Publish update** stay at the bottom of the screen while you scroll |
 | https://jclicktv.com/jcappstore/storage/password.txt | **403 Forbidden** (correct: it must be private) |
 | https://jclicktv.com/apps1/ | Still forwards to /jcappstore/ |
-
-The very first visit after the upgrade can take a second longer: the store prepares the
-display version of each logo once (the original files are not changed).
 
 The admin **Server check** card should still say **All good**.
 
 ## Step 4: Install the Android app
 
-On each TV, box and phone, install `JC-App-Store-2.1.0.apk` over the current app. It updates in
-place (same package, same certificate) and keeps your settings and any paused download.
+On each TV, box and phone, install `JC-App-Store-2.2.0.apk` over the current app. It updates in
+place (same package, same certificate) and keeps your settings and any paused download. The 2.1
+app already shows the new order too; 2.2 adds category search.
 
-## What is new in the admin
+## What is new in the admin (2.2)
 
-- **Publish / Unpublish.** Every app has a **Live** or **Draft** label and a
-  **Publish / Unpublish** button. Unpublishing hides an app from the store and the Android app
-  straight away; nothing is deleted, and you can publish it again at any time.
-- **Upload app** now has a **Published** tick box. Untick it to save a hidden **draft** (the
-  button changes to **Save draft**). Editing a live app shows **Publish update**.
-- **Artwork.** The logo box shows exactly how the store will display it. The **Artwork** menu:
-  - **Auto** (recommended) removes black or transparent padding when that is safe.
-  - **Fill tile** always fills the rounded tile.
-  - **Whole logo** always shows the whole logo with a margin.
-  - **Original** shows the image exactly as uploaded.
+- **Changing the order.** Every app has two small gold arrows on the left of its card and a
+  ⋮⋮ handle on the right. There are no position numbers and no separate mode.
+  - ▲ moves the app one place up and ▼ one place down. Press repeatedly to move it further. ▲ is
+    greyed out on the first app and ▼ on the last.
+  - Or drag the ⋮⋮ handle with the mouse or your finger. On a keyboard, focus the handle and
+    press the ↑ / ↓ keys.
+  - Each change is **saved automatically**: you briefly see *Saving order…* and then
+    *Order saved ✓*. There is no Save button.
+  - The website and the Android app show the new order within about a minute, without being
+    restarted, or straight away with the Refresh button in the Android app.
+  - If a save fails (no connection, session expired), the list goes back to the last saved
+    order and says why. If someone else changed the catalogue at the same time, their change is
+    kept and your list refreshes to the latest order; just repeat your move.
+  - While you are searching, the arrows are paused (greyed out); clear the search to move apps.
+- **Categories (optional).** Type a category in the editor (for example *Streaming*).
+  The list then shows a header per category, with its own arrows and handle to move the
+  whole category; apps move inside their category. Apps without a category are listed last unless you
+  move **No category** elsewhere. Categories can also be searched, in the admin, the website and
+  the Android app.
+- **Positions are kept** when you replace an APK or change the version, logo, name or any other
+  detail, and when you unpublish and publish an app again. **New uploads go to the bottom** (of
+  their category, if they have one). Moving an app into another category puts it at the bottom
+  of that category.
+- **Phone layout.** The upload and edit screens fill the phone screen, the form scrolls, and
+  **Cancel / Publish** stay in a bar at the bottom, above the browser's buttons and the
+  keyboard. While an APK is uploading, the button shows **Saves after upload…** and saves by
+  itself when the upload finishes.
 
-  Click the logo to upload a replacement image. Your original upload is always kept.
-- Open stores (Android app and browser) pick up changes on their own within about a minute,
-  or straight away with the new **Refresh** button in the Android app.
+From 2.1 (still there): Publish / Unpublish and drafts, the **Artwork** menu
+(Auto / Fill tile / Whole logo / Original) and the live preview of the logo.
 
 ## If something goes wrong: roll back
 
-1. In **public_html**, delete the **jcappstore** folder *only after* checking that your
-   backup ZIP downloaded completely, or simply extract the backup ZIP into **public_html** with
-   **Replace / Overwrite all**.
-2. Apps saved as **Draft** in 2.1 are shown again by 2.0.1, which has no drafts. Unpublishing
-   is not undone by a rollback: delete such apps in the 2.0.1 admin if needed.
-3. The extra logo display files in `storage` are harmless to 2.0.1 and can stay.
+1. Extract your backup ZIP into **public_html** with **Replace / Overwrite all**.
+2. The order you set is kept by 2.1 too (the catalogue file is stored in display order).
+   Categories are simply ignored by 2.1, and the extra `storage/categories.json` is harmless.
 
 ---
 
 ## Appendix: first-time move from /apps1/ to /jcappstore/
 
 Only needed if the store still runs at `https://jclicktv.com/apps1/` (it was moved for 2.0.1).
-You need `JC-App-Store-website-2.1.0.zip` and `JC-App-Store-apps1-redirect.zip`.
+You need `JC-App-Store-website-2.2.0.zip` and `JC-App-Store-apps1-redirect.zip`.
 
 ### Part A: Make a backup (do not skip)
 
@@ -117,7 +134,7 @@ Then **Save**.
 ### Part D: Install the new website files
 
 1. Stay in **public_html** (not inside jcappstore).
-2. Click **Upload** → **File** → choose `JC-App-Store-website-2.1.0.zip`. Wait for 100 %.
+2. Click **Upload** → **File** → choose `JC-App-Store-website-2.2.0.zip`. Wait for 100 %.
 3. **Right-click it → Extract**. Set the destination to **public_html** exactly. If a new folder
    name such as `JC-App-Store-website-2.0.1` is suggested, clear it. The ZIP already contains
    the `jcappstore` folder.
@@ -156,8 +173,8 @@ APK → Save app** once. The Android app then shows **Installed** and **Update**
 
 - **Old App Vault 1.0 installed:** uninstall it once (**Settings → Apps → App Vault →
   Uninstall**). It was signed with a temporary key that no longer exists. Then install
-  `JC-App-Store-2.1.0.apk`.
-- **JC App Store 2.0.0 installed:** just install `JC-App-Store-2.1.0.apk` over it. It updates
+  `JC-App-Store-2.2.0.apk`.
+- **JC App Store 2.0.0 installed:** just install `JC-App-Store-2.2.0.apk` over it. It updates
   in place: same package, same certificate.
 - The first time you install an app from the store, allow **Install unknown apps** for
   JC App Store, then press **Back**.

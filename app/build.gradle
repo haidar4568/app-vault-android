@@ -13,8 +13,8 @@ android {
         applicationId 'com.jclicktv.appvault'   // unchanged: updates install over existing JC App Store builds
         minSdk 23
         targetSdk 34
-        versionCode 4
-        versionName '2.1.0'
+        versionCode 5
+        versionName '2.2.0'
         resourceConfigurations += ['en']
     }
 

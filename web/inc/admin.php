@@ -56,8 +56,12 @@ $totals = ['apps' => 0, 'bytes' => 0, 'downloads' => 0, 'folder' => 0];
 if ($ok) {
     purge_trash();
     purge_uploads();
+    ensure_order();   // 2.2: gives existing apps a permanent position (backed up first, nothing else changes)
     $st = stats();
-    foreach (load_apps() as $a) {
+    $ordered = load_apps();
+    $orderBase = order_fingerprint($ordered);
+    $categories = used_categories($ordered);
+    foreach ($ordered as $a) {
         $row = admin_app($a, $st);
         $apps[] = $row;
         $size = $row['size'];
@@ -73,7 +77,7 @@ if ($ok) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#0b0b0c">
 <?php if ($ok): ?><meta name="csrf" content="<?= h($_SESSION['csrf']) ?>"><?php endif; ?>
@@ -126,11 +130,12 @@ if ($ok) {
   </section>
 
   <section class="toolbar">
-    <label class="search adm-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/></svg><input id="adm-q" type="search" placeholder="Search apps" autocomplete="off"></label>
+    <label class="search adm-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/></svg><input id="adm-q" type="search" placeholder="Search" aria-label="Search apps" autocomplete="off"></label>
+    <span class="order-state" id="order-state" role="status" aria-live="polite"></span>
     <button class="btn gold" id="btn-new" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Upload app</button>
   </section>
 
-  <section class="list" id="list" aria-live="polite"></section>
+  <section class="list" id="list" data-base="<?= h($orderBase) ?>"></section>
   <p class="empty" id="adm-empty" hidden>No apps yet. Choose <b>Upload app</b> to add your first one.</p>
 </main>
 
@@ -172,6 +177,8 @@ if ($ok) {
             <label class="field"><span>Version code</span><input id="f-vcode" inputmode="numeric" pattern="[0-9]*" placeholder="Optional"></label>
           </div>
           <label class="field"><span>Package name</span><input id="f-package" placeholder="Detected from APK" autocapitalize="off" spellcheck="false"></label>
+          <label class="field"><span>Category</span><input id="f-cat" maxlength="40" list="cat-list" placeholder="Optional, e.g. Streaming" autocomplete="off"></label>
+          <datalist id="cat-list"><?php foreach ($categories as $c) if ($c !== '') echo '<option value="' . h($c) . '">'; ?></datalist>
         </div>
       </div>
       <label class="pub" id="pub-row"><input type="checkbox" id="f-pub" checked><span><b>Published</b><small>Visible in the store and in the Android app. Untick to keep it as a hidden draft.</small></span></label>
@@ -179,7 +186,7 @@ if ($ok) {
       <p class="alert" id="ed-error" role="alert" hidden></p>
     </div>
     <footer class="sheet-f">
-      <button class="btn ghost" type="button" data-close>Close</button>
+      <button class="btn ghost" type="button" data-close>Cancel</button>
       <button class="btn gold" type="submit" id="ed-save">Publish app</button>
     </footer>
   </form>

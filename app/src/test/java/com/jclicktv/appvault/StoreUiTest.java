@@ -532,6 +532,60 @@ public class StoreUiTest {
         assertEquals(APPS.length, ids().size());
     }
 
+    /** 2.2: the administrator reorders the catalogue (and groups it into categories) while the TV app is open. */
+    @Test
+    @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
+    public void manualOrderReachesAnOpenAppAndKeepsFocus() throws Exception {
+        launchWithServer();
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);
+        String focusedId = adapter().getItem(grid().getSelectedItemPosition()).id;
+
+        // New order: reversed, two apps put into a "Streaming" category at the top. No app added or removed.
+        JSONArray rev = new JSONArray();
+        for (int i = seedApps.length() - 1; i >= 0; i--) rev.put(new JSONObject(seedApps.getJSONObject(i).toString()));
+        rev.getJSONObject(0).put("category", "Streaming");
+        rev.getJSONObject(1).put("category", "Streaming");
+        server.body = new JSONObject().put("categories", new JSONArray().put("Streaming").put("")).put("apps", rev).toString();
+        autoRefreshTick();
+        assertEquals(APPS.length, adapter().getCount());
+        for (int i = 0; i < rev.length(); i++) assertEquals("position " + (i + 1), rev.getJSONObject(i).getString("id"), adapter().getItem(i).id);
+        assertEquals("Streaming", adapter().getItem(0).category);
+        assertTrue("focus stays in the grid", grid().hasFocus());
+        assertEquals("the same app stays selected at its new position", focusedId, adapter().getItem(grid().getSelectedItemPosition()).id);
+        assertTrue("a pure reorder is not announced as new apps", statusChip().getVisibility() != View.VISIBLE
+                || !statusChip().getText().toString().contains("new app"));
+        shot("tv-14-reordered-live");
+
+        // Another reorder, picked up by the Refresh button straight away.
+        JSONArray moved = copy(rev);
+        JSONObject last = moved.getJSONObject(moved.length() - 1);
+        moved.remove(moved.length() - 1);
+        JSONArray top = new JSONArray().put(last);
+        for (int i = 0; i < moved.length(); i++) top.put(moved.get(i));
+        server.body = body(top);
+        activity.findViewById(R.id.btn_refresh).requestFocus();
+        settle(50);
+        assertEquals(R.id.btn_refresh, focused().getId());
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        waitFor("manual refresh", () -> !activity.isRefreshing());
+        settle(100);
+        assertEquals(last.getString("id"), adapter().getItem(0).id);
+        assertTrue(statusChip().getText().toString(), statusChip().getText().toString().contains("Updated"));
+
+        // Search also matches the category; the order inside the results is the manual order.
+        key(KeyEvent.KEYCODE_DPAD_RIGHT);                 // Refresh → Search, as on a remote
+        assertEquals(R.id.btn_search, focused().getId());
+        key(KeyEvent.KEYCODE_DPAD_CENTER);
+        EditText search = activity.findViewById(R.id.search);
+        search.setText("stream");
+        settle(200);
+        java.util.List<String> hits = new java.util.ArrayList<>();
+        for (int i = 0; i < adapter().getCount(); i++) hits.add(adapter().getItem(i).id);
+        assertTrue("both apps of the Streaming category are found: " + hits,
+                hits.contains(rev.getJSONObject(0).getString("id")) && hits.contains(rev.getJSONObject(1).getString("id")));
+    }
+
     @Test
     @Config(qualifiers = "en-w960dp-h540dp-land-television-xhdpi")
     public void manualRefreshButton() throws Exception {

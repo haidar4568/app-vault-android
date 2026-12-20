@@ -6,18 +6,19 @@
  *   storage/password.txt    admin password hash (password_hash)
  *   storage/<id>-<rand>.apk  application packages
  *   storage/<id>-<rand>.png|jpeg|webp  logos
- * New (optional) files: stats.json, trash.json, config.json, backups/, .uploads/
+ * New (optional) files: stats.json, trash.json, config.json, categories.json (2.2), backups/, .uploads/
+ * 2.2: each app has a permanent sort_order (1…N, display order) and an optional category.
  */
 declare(strict_types=1);
 
-const JC_VERSION = '2.1.0';
+const JC_VERSION = '2.2.0';
 const JC_BRAND = 'JC App Store';
 const JC_FILE_RE = '/^[a-f0-9]{24}-[a-f0-9]{10}\.(apk|png|jpe?g|webp)$/';
 const JC_ID_RE = '/^[a-f0-9]{24}$/';
 const JC_TRASH_GRACE = 6 * 3600;      // keep replaced/deleted files this long for in-flight downloads
 const JC_UPLOAD_TTL = 48 * 3600;      // abandoned chunked uploads are purged after this
 
-define('JC_ROOT', dirname(__DIR__));
+if (!defined('JC_ROOT')) define('JC_ROOT', dirname(__DIR__));   // tests point this at a temporary folder
 define('JC_STORAGE', JC_ROOT . '/storage');
 define('JC_DB', JC_STORAGE . '/apps.json');
 define('JC_PASS', JC_STORAGE . '/password.txt');
@@ -27,6 +28,7 @@ define('JC_CONFIG', JC_STORAGE . '/config.json');
 define('JC_AUTH', JC_STORAGE . '/auth-throttle.json');
 define('JC_UPLOADS', JC_STORAGE . '/.uploads');
 define('JC_BACKUPS', JC_STORAGE . '/backups');
+define('JC_CATS', JC_STORAGE . '/categories.json');   // manual category order (2.2)
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 
@@ -84,12 +86,81 @@ function with_lock(callable $fn) {
     }
 }
 
+/** The catalogue in its manual order (categories in their order, then each app's sort_order). */
 function load_apps(): array {
-    $apps = read_json(JC_DB, []);
-    return array_values(array_filter($apps, fn($a) => is_array($a) && isset($a['id'])));
+    return order_apps(load_apps_raw());
 }
 
-function save_apps(array $apps): void {
+/* ---------- manual order (2.2) ----------
+ * Every app has a persistent sort_order (1…N, unique, in display order) and an optional category. The category
+ * order lives in storage/categories.json; "" stands for apps without a category. save_apps() is the only writer of
+ * apps.json and always renumbers, so positions can never collide, and the array is stored in display order too
+ * (older versions of the site, which ignore sort_order, show the same order). */
+
+function clean_category($c): string {
+    $c = trim((string)preg_replace('/\s+/u', ' ', (string)$c));
+    return mb_substr($c, 0, 40);
+}
+
+function category_order(): array {
+    $d = read_json(JC_CATS, []);
+    $out = [];
+    foreach (($d['order'] ?? []) as $c) if (is_string($c) && !in_array($c = clean_category($c), $out, true)) $out[] = $c;
+    return $out;
+}
+
+/** Stable sort: category rank, then sort_order; apps without a sort_order (before 2.2) keep their file position. */
+function order_apps(array $apps, ?array $cats = null): array {
+    $cats ??= category_order();
+    $rank = array_flip($cats);
+    $extra = [];
+    $keyed = [];
+    foreach (array_values($apps) as $i => $a) {
+        $c = clean_category($a['category'] ?? '');
+        if (!isset($rank[$c])) {
+            // Not listed yet: new categories after the listed ones, apps without a category at the very end.
+            if ($c === '') $r = PHP_INT_MAX;
+            else { if (!isset($extra[$c])) $extra[$c] = count($cats) + count($extra); $r = $extra[$c]; }
+        } else $r = $rank[$c];
+        $so = isset($a['sort_order']) && is_numeric($a['sort_order']) ? (float)$a['sort_order'] : INF;
+        $keyed[] = [$r, $so, $i, $a];
+    }
+    usort($keyed, fn($x, $y) => [$x[0], $x[1], $x[2]] <=> [$y[0], $y[1], $y[2]]);
+    return array_map(fn($k) => $k[3], $keyed);
+}
+
+/** Categories in display order, as used by $apps ("" only when some app has no category). */
+function used_categories(array $apps): array {
+    $out = [];
+    foreach ($apps as $a) { $c = clean_category($a['category'] ?? ''); if (!in_array($c, $out, true)) $out[] = $c; }
+    return $out;
+}
+
+/** Fingerprint of the current order: an order save based on anything else is refused (someone changed it). */
+function order_fingerprint(array $orderedApps): string {
+    return substr(sha1(json_encode([array_column($orderedApps, 'id'), used_categories($orderedApps)])), 0, 16);
+}
+
+function next_sort_order(array $apps): int {
+    $m = 0;
+    foreach ($apps as $a) $m = max($m, (int)($a['sort_order'] ?? 0));
+    return max($m, count($apps)) + 1;
+}
+
+/** Writes the catalogue (normalised: display order, sort_order 1…N) and returns it as written. */
+function save_apps(array $apps): array {
+    $apps = order_apps($apps);
+    foreach ($apps as $i => &$a) $a['sort_order'] = $i + 1;
+    unset($a);
+    $cats = used_categories($apps);
+    $known = category_order();
+    // keep the saved category order; unused names are dropped, "" is remembered wherever it was placed
+    $keep = array_values(array_filter($known, fn($c) => $c === '' || in_array($c, $cats, true)));
+    // New categories join the end; "" (no category) is only stored once placed by hand, otherwise it stays last.
+    foreach ($cats as $c) if ($c !== '' && !in_array($c, $keep, true)) $keep[] = $c;
+    if ($keep && end($keep) === '') array_pop($keep);   // last is where "" goes anyway, so new categories stay above it
+    if ($keep !== $known) write_json(JC_CATS, ['order' => $keep]);
+
     if (!is_dir(JC_BACKUPS)) @mkdir(JC_BACKUPS, 0755, true);
     if (is_file(JC_DB) && is_dir(JC_BACKUPS)) {
         @copy(JC_DB, JC_BACKUPS . '/apps-' . date('Ymd-His') . '-' . bin2hex(random_bytes(2)) . '.json');
@@ -98,6 +169,23 @@ function save_apps(array $apps): void {
         foreach (array_slice($old, 0, max(0, count($old) - 30)) as $f) @unlink($f);
     }
     write_json(JC_DB, array_values($apps));
+    return $apps;
+}
+
+/** One-time upgrade to 2.2 (and repair): gives every app a unique sort_order without changing what is shown. */
+function ensure_order(): void {
+    if (order_is_normal(load_apps_raw())) return;
+    with_lock(function () { if (!order_is_normal(load_apps_raw())) save_apps(load_apps()); });
+}
+
+/** True when the stored file already has sort_order 1…N in display order. */
+function order_is_normal(array $raw): bool {
+    foreach ($raw as $i => $a) if (($a['sort_order'] ?? null) !== $i + 1) return false;
+    return array_column(order_apps($raw), 'id') === array_column($raw, 'id');
+}
+
+function load_apps_raw(): array {
+    return array_values(array_filter(read_json(JC_DB, []), fn($a) => is_array($a) && isset($a['id'])));
 }
 
 /** Absolute path of a storage file, only if the name is a server-generated one. */
@@ -155,6 +243,8 @@ function app_public(array $a, bool $generateArt = true): ?array {
         'logo' => $logo,
         'fileName' => safe_download_name($a),
         'updated' => (int)($a['updated'] ?? filemtime($apk)),
+        'category' => clean_category($a['category'] ?? ''),
+        'position' => (int)($a['sort_order'] ?? 0),
     ];
 }
 
@@ -171,7 +261,9 @@ function catalogue_document(?array $apps = null): array {
     // Newest visible change, so saving a hidden draft leaves the document (and its ETag) as it is.
     $updated = 0;
     foreach ($apps as $p) $updated = max($updated, (int)$p['updated']);
-    $body = json_encode(['store' => JC_BRAND, 'apiVersion' => 1, 'updated' => $updated, 'apps' => $apps], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    // "apps" is in the manual display order; "categories" lists the category names in that order (2.2).
+    $body = json_encode(['store' => JC_BRAND, 'apiVersion' => 1, 'updated' => $updated,
+        'categories' => used_categories($apps), 'apps' => $apps], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     return [$body, '"c' . substr(sha1($body), 0, 20) . '"'];
 }
 
@@ -190,6 +282,8 @@ function admin_app(array $a, ?array $stats = null): array {
         'logoOriginal' => $orig ? 'storage/' . $orig : '',
         'art' => art_mode($a),
         'published' => is_published($a),
+        'category' => clean_category($a['category'] ?? ''),
+        'position' => (int)($a['sort_order'] ?? 0),
         'downloads' => (int)($st[$a['id']] ?? 0),
         'updated' => (int)($a['updated'] ?? ($apk ? filemtime($apk) : 0)),
     ];

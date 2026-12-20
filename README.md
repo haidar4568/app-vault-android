@@ -73,5 +73,14 @@ The store is served from `public_html/jcappstore/`. To move an existing `apps1` 
   picture is removed so it fills the tile. Logos on a black background get an even margin.
   Nothing is stretched, and a picture is only cut by at most ~4 % per side. The admin
   previews the result before saving.
+- **Manual order** (2.2): each app has a permanent `sort_order` and an optional `category`;
+  the admin list has ▲ ▼ buttons and a drag handle on every card (mouse, touch, keyboard); each
+  change is saved automatically through `?api=order`, which refuses outdated saves (`409`) and
+  the panel then reloads its list through `?api=list`. The store page, `?api=apps` and
+  the Android app all use that order. New uploads go to the bottom. Tests:
+  `php web-tests/order_test.php`.
+- The admin panel is responsive down to 320 px wide: on phones the editor is a full-screen sheet
+  with a fixed **Cancel / Publish** bar that follows the visible viewport (browser bars,
+  on-screen keyboard).
 - Push notifications: see `docs/PUSH-NOTIFICATIONS.md` (evaluated, not enabled: it needs a
   Firebase project).

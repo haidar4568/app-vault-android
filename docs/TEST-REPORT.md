@@ -3,6 +3,90 @@
 Everything below was actually run. Nothing was tested on a physical TV, phone or emulator, and
 the live Hostinger website was never contacted or changed. See "Not tested" in each section.
 
+## 2.2.0: manual app order, categories, mobile admin layout (20 December 2026)
+
+**Setup.** The same local Apache 2.4 + PHP 8.3 copy answering as `https://jclicktv.com`. The
+starting point for every website run was a realistic upgrade path: the original App Vault data →
+2.0.1 site → `JC-App-Store-website-2.1.0.zip` with six apps (four with logos reproducing your live
+artwork) and download counts → `JC-App-Store-website-2.2.0.zip` extracted over it, as the
+Hostinger guide describes. Browsers: Playwright Chromium.
+
+### Upgrade and migration
+- Extracting the 2.2.0 ZIP changed no file in `storage/` (SHA-256 of every file compared).
+- First admin sign-in: every app kept, same order, `sort_order` 1…6 added, **no other field
+  changed**, a byte-identical backup of `apps.json` written first, `stats.json`, APKs and logos
+  unchanged (SHA-256). Signing in again writes nothing.
+- The public catalogue order is the same before and after the upgrade.
+
+### Manual order (Playwright, `order-test`): 96/96 PASS
+- No position numbers; every card has ▲ ▼ on the left and a ⋮⋮ handle on the right, plus
+  Publish/Unpublish, Edit and Delete. No reorder mode, no Save button.
+- First ▲ and last ▼ disabled; desktop card height unchanged (78 px).
+- ▲ / ▼, repeated presses (five quick presses → one save request), mouse drag, keyboard ↑/↓ on the
+  handle: each moves immediately and is **saved automatically**; the server file, `?api=apps` and
+  the store page have exactly that order; the ETag changes; it survives a page reload.
+- Failed save (network failure, expired session): the list returns to the last saved order and
+  the reason is shown; the server is unchanged.
+- Two administrators: the outdated save is refused (409), the first one is kept, and the refused
+  window shows the latest order **without a page reload**; its next move saves normally. Missing
+  or duplicate ids are refused; two simultaneous requests: exactly one succeeds; positions stay
+  1…N. Both endpoints refuse anonymous requests (401).
+- Positions are kept when editing the version, replacing the APK, changing the logo and
+  unpublishing/publishing. New uploads go to the bottom (of their category).
+- Categories: headers with their own ▲ ▼ and handle; category order and order inside a category
+  saved; an app cannot be dragged out of its category; store and admin search match categories.
+- An open store page re-orders itself within a minute without reloading and keeps the focused
+  card; arrow-key (TV remote) navigation follows the manual order.
+- Phones (Galaxy S9+ 320 px, Pixel 7, iPhone 13 size): no sideways scrolling, arrows ≥ 40×44 px
+  on the left, cards 110 px high, tap ▲ saves, touch drag on the handle (real touch events through
+  Chrome DevTools) moves and saves; swiping a card elsewhere scrolls and never reorders.
+
+### Admin panel on phones, tablets, desktop (Playwright, `mobile-test`): 175/175 PASS
+Profiles: Samsung S23 with the Samsung Internet user agent, Samsung S23 Chrome with a bottom
+toolbar (shorter visible area), Galaxy S9+ (320 px), Pixel 7, iPhone SE and iPhone 15 Pro Max
+sizes, phone landscape (740×340), iPad Mini, desktop 1366 and 1920.
+- On every profile: sign-in, dashboard, Edit, Upload (239 MB APK), Replace APK + logo, delete
+  confirmation and order arrows: every button and field can be reached, the sheet stays inside
+  the visible screen, **Cancel / Publish stay in the bottom bar**, the last field ends above it,
+  no sideways scrolling.
+- Edit and save from the phone; Publish/Unpublish; new upload with Save tapped during the upload
+  (button disabled with a spinner, *Saves after upload…*, then saved on its own); APK and logo
+  replaced; delete.
+- Keyboard open (Android Chrome resizes the page): the field being typed in stays visible above
+  the bar and the bar above the keyboard; back to full height when it closes.
+- iPhone Safari keyboard: simulated by moving the browser's visual viewport the way Safari does;
+  the sheet follows the visible area and Save stays visible.
+
+**Cause of the reported bug.** The editor was a centred box limited to `100vh`. On Android Chrome
+and Samsung Internet, `100vh` includes the space behind the browser's toolbars, so the bottom of
+the box (with Publish) sat behind the toolbar, and the box itself was the only thing that could
+scroll. Now the sheet is limited to the really visible area (`100dvh`, and `visualViewport` when
+the keyboard is open), only the form scrolls, and the action bar is outside the scrolling part.
+
+### Unchanged parts (re-run on 2.2)
+- 2.1 suite 48/48, admin regression 26/26, store regression 26/26 (two expectations updated
+  for 2.2: the APK's version, and the new *Saves after upload…* label).
+- PHP: `order_test.php` 23/23 (migration, duplicates, categories, eight parallel writers under
+  the lock), `art_test.php` 39/39, `php -l` clean. Both also run in CI.
+
+### Android 2.2.0 (versionCode 5)
+- StoreUi 11/11, including a new TV test: the server's order changes while the app is open → the
+  grid follows on the automatic check and on Refresh, the selected app keeps the focus at its
+  new place, no "new app" message; search finds apps by category.
+- Downloader 10/10, catalogue URL 5/5; opt-in site test 2/2 against the real PHP site (also
+  checks a server-side reorder reaching the TV grid). Lint: 0 errors (39 earlier warnings).
+- Release signed with the same certificate
+  `b5d381d8742ff3c0f9d9bf8b947fa4811bb7e3595dda3993e32df510d62846fd`, package
+  `com.jclicktv.appvault`, so it installs over 2.0.x/2.1.0.
+
+### Not tested in 2.2
+- Real phones, tablets and TVs. Samsung Internet and iPhone Safari were **emulated** (screen
+  sizes, user agent, touch, viewport behaviour) in Chromium; no WebKit engine or Samsung device
+  was available. Please check the editor on your phone once after the upgrade.
+- LiteSpeed (Hostinger) itself: tested on Apache with the same `.htaccess` rules.
+- There is no separate *Settings* page in the admin; the dashboard cards (server check) were
+  covered by the dashboard checks.
+
 ## 2.1.0: live updates, auto-refresh, artwork (20 December 2026)
 
 **Setup.** As for 2.0.1, a local Apache 2.4 + PHP 8.3 server (GD 2.3.3 with WebP, Hostinger-like

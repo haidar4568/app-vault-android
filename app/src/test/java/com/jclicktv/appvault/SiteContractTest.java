@@ -218,6 +218,19 @@ public class SiteContractTest {
             waitFor("republished app back", () -> grid.getAdapter().getCount() == expected && !a.isRefreshing());
             assertEquals(hiddenId, ((CardAdapter) grid.getAdapter()).getItem(0).id);
             assertTrue(live.apps != null || live.notModified);
+
+            // Manual order (2.2): move the last app to the top with sort_order (what "Save order" stores).
+            JSONArray re = new JSONArray(new String(original, StandardCharsets.UTF_8));
+            String lastId = ((CardAdapter) grid.getAdapter()).getItem(expected - 1).id;
+            for (int i = 0, n = 2; i < re.length(); i++) {
+                JSONObject o = re.getJSONObject(i);
+                o.put("sort_order", o.getString("id").equals(lastId) ? 1 : n++);
+            }
+            Files.write(db.toPath(), re.toString(4).getBytes(StandardCharsets.UTF_8));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MainActivity.AUTO_REFRESH_MS + 50));
+            waitFor("reordered by the server", () -> !a.isRefreshing() && ((CardAdapter) grid.getAdapter()).getItem(0).id.equals(lastId));
+            assertEquals(expected, grid.getAdapter().getCount());
+            assertEquals(hiddenId, ((CardAdapter) grid.getAdapter()).getItem(1).id);
         } finally {
             Files.write(db.toPath(), original);
             c.pause().stop().destroy();

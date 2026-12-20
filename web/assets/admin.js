@@ -2,6 +2,7 @@
  * - APK inspection in the browser (ZIP central directory + binary AndroidManifest + resources.arsc), reading only the
  *   bytes it needs via Blob.slice / HTTP Range, so 200 MB+ files are never loaded into memory.
  * - Chunked, resumable uploads with live speed/ETA, stall detection, automatic retry and adaptive chunk size.
+ * - Manual ordering (2.2): drag and drop (mouse, touch, pen), arrows and keyboard; categories and the apps in them.
  */
 (() => {
   'use strict';
@@ -27,6 +28,22 @@
   };
   const fmtDate = t => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  /* Mobile: size dialogs to the part of the screen that is really visible (browser bars, on-screen keyboard), and keep
+   * the field being typed in visible above the keyboard. CSS falls back to 100dvh where visualViewport is missing. */
+  const vv = window.visualViewport;
+  const syncViewport = () => {
+    if (!vv) return;
+    const st = document.documentElement.style;
+    st.setProperty('--vvh', Math.round(vv.height) + 'px');
+    st.setProperty('--vvt', Math.round(vv.offsetTop) + 'px');
+  };
+  const revealFocused = () => {
+    const f = document.activeElement;
+    if (f && f.matches('input,select,textarea') && f.closest('dialog[open] .sheet-b')) f.scrollIntoView({ block: 'nearest' });
+  };
+  if (vv) { vv.addEventListener('resize', () => { syncViewport(); setTimeout(revealFocused, 60); }); vv.addEventListener('scroll', syncViewport); syncViewport(); }
+  document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('dialog .sheet-b')) setTimeout(revealFocused, 320); });
 
   async function api(action, { method = 'POST', json, form } = {}) {
     const opt = { method, headers: { 'X-CSRF': CSRF }, credentials: 'same-origin', cache: 'no-store' };
@@ -434,46 +451,115 @@
    * ===================================================================== */
   let apps = JSON.parse($('#apps-data').textContent || '[]');
   const list = $('#list');
+  let orderBase = list.dataset.base || '';
+  const catLabel = c => c || 'No category';
+
+  /** Applies the server's order (sent with every change) so the list always shows the real positions. */
+  function applyOrder(r) {
+    if (!r || !Array.isArray(r.positions)) return;
+    orderBase = r.base;
+    const at = new Map(r.positions.map((p, i) => [p.id, [i, p]]));
+    for (const a of apps) { const p = at.get(a.id); if (p) { a.position = p[1].position; a.category = p[1].category; } }
+    // While an order change of our own is waiting to be saved, the local order is the newer one: keep it.
+    if (!Order.pending()) apps.sort((x, y) => (at.has(x.id) ? at.get(x.id)[0] : 1e9) - (at.has(y.id) ? at.get(y.id)[0] : 1e9));
+    const dl = $('#cat-list');
+    if (dl) { dl.textContent = ''; for (const c of new Set(apps.map(a => a.category).filter(Boolean))) { const o = el('option'); o.value = c; dl.append(o); } }
+  }
 
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
+  /** Apps grouped by category, in display order: [{ name, items: [app…] }]. */
+  function groupsOf(list) {
+    const out = [];
+    for (const a of list) {
+      const c = a.category || '';
+      let g = out.find(x => x.name === c);
+      if (!g) out.push(g = { name: c, items: [] });
+      g.items.push(a);
+    }
+    return out;
+  }
+  const ICON_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
+  const ICON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const ICON_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
+  function moveButtons(kind, i, n, label, off) {
+    const box = el('div', 'mv');
+    for (const [dir, icon, word] of [[-1, ICON_UP, 'up'], [1, ICON_DOWN, 'down']]) {
+      const b = el('button', 'arr'); b.type = 'button'; b.innerHTML = icon;
+      b.dataset.dir = String(dir); b.dataset.kind = kind;
+      b.setAttribute('aria-label', 'Move ' + label + ' ' + word);
+      b.title = off ? 'Clear the search to change the order' : 'Move ' + word;
+      b.disabled = off || (dir < 0 ? i === 0 : i === n - 1);
+      box.append(b);
+    }
+    return box;
+  }
+  function gripButton(kind, label, off) {
+    const g = el('button', 'grip'); g.type = 'button'; g.dataset.kind = kind; g.innerHTML = ICON_GRIP;
+    g.setAttribute('aria-label', 'Drag to move ' + label + ' (or press the arrow keys)');
+    g.title = off ? 'Clear the search to change the order' : 'Drag to move';
+    g.disabled = off;
+    return g;
+  }
+
   function render() {
     const term = $('#adm-q').value.trim().toLowerCase();
+    const searching = term !== '';
     list.textContent = '';
-    const shown = apps.filter(a => !term || (a.name + ' ' + a.package).toLowerCase().includes(term));
-    for (const a of shown) {
-      const row = el('article', 'row' + (a.published ? '' : ' draft'));
-      row.dataset.id = a.id;
-      if (a.logo) { const i = el('img', 'lg'); i.src = a.logo; i.alt = ''; i.loading = 'lazy'; row.append(i); }
-      else row.append(el('div', 'lg ph', (a.name || '?').charAt(0).toUpperCase()));
-      const info = el('div', 'info');
-      const t = el('div', 't', a.name);
-      t.append(a.published ? el('span', 'chip live', 'Live') : el('span', 'chip draft', 'Draft'));
-      info.append(t);
-      const s = el('div', 's');
-      if (a.version) s.append(el('span', '', /^v/i.test(a.version) ? a.version : 'v' + a.version));
-      s.append(a.missing ? el('span', 'miss', 'APK file missing') : el('span', '', fmtBytes(a.size)));
-      s.append(el('span', '', a.downloads.toLocaleString() + ' download' + (a.downloads === 1 ? '' : 's')));
-      if (a.updated) s.append(el('span', '', 'Updated ' + fmtDate(a.updated)));
-      if (a.package) s.append(el('span', 'pkg', a.package));
-      info.append(s);
-      row.append(info);
-      const acts = el('div', 'acts');
-      const pb = el('button', a.published ? 'btn ghost sm' : 'btn gold sm', a.published ? 'Unpublish' : 'Publish'); pb.type = 'button';
-      pb.dataset.act = 'publish';
-      pb.title = a.published ? 'Hide from the store and the apps (nothing is deleted)' : 'Show in the store and the apps now';
-      pb.onclick = () => togglePublish(a, pb);
-      if (a.missing && !a.published) pb.disabled = true;
-      const eb = el('button', 'btn ghost sm', 'Edit'); eb.type = 'button'; eb.onclick = () => Editor.open(a);
-      const db = el('button', 'btn ghost sm', 'Delete'); db.type = 'button'; db.onclick = () => remove(a);
-      acts.append(pb, eb, db);
-      row.append(acts);
-      list.append(row);
-    }
+    const shown = apps.filter(a => !searching || (a.name + ' ' + a.package + ' ' + (a.category || '')).toLowerCase().includes(term));
+    const groups = searching ? [{ name: null, items: shown }] : groupsOf(apps);
+    const headers = !searching && (groups.length > 1 || (groups[0] && groups[0].name !== ''));
+    list.classList.toggle('grouped', headers);
+    groups.forEach((g, gi) => {
+      let host = list;
+      if (headers) {
+        const box = el('section', 'grp'); box.dataset.cat = g.name;
+        const h = el('div', 'grp-h');
+        const label = 'category ' + catLabel(g.name);
+        h.append(moveButtons('cat', gi, groups.length, label, false), el('b', '', catLabel(g.name)),
+          el('span', 'grp-n', g.items.length + (g.items.length === 1 ? ' app' : ' apps')), gripButton('cat', label, false));
+        host = el('div', 'grp-items');
+        box.append(h, host);
+        list.append(box);
+      }
+      g.items.forEach((a, i) => host.append(appRow(a, i, g.items.length, searching)));
+    });
     $('#adm-empty').hidden = apps.length > 0;
     if (apps.length && !shown.length) { const p = el('p', 'empty', 'No apps match your search.'); list.append(p); }
     $('#st-apps').textContent = apps.length;
     $('#st-size').textContent = fmtBytes(apps.reduce((t, a) => t + (a.missing ? 0 : a.size || 0), 0));
+  }
+
+  function appRow(a, i, n, searching) {
+    const row = el('article', 'row' + (a.published ? '' : ' draft'));
+    row.dataset.id = a.id;
+    row.append(moveButtons('app', i, n, a.name, searching));
+    if (a.logo) { const im = el('img', 'lg'); im.src = a.logo; im.alt = ''; im.loading = 'lazy'; im.draggable = false; row.append(im); }
+    else row.append(el('div', 'lg ph', (a.name || '?').charAt(0).toUpperCase()));
+    const info = el('div', 'info');
+    const t = el('div', 't', a.name);
+    t.append(a.published ? el('span', 'chip live', 'Live') : el('span', 'chip draft', 'Draft'));
+    if (a.category && searching) t.append(el('span', 'chip cat', a.category));
+    info.append(t);
+    const s = el('div', 's');
+    if (a.version) s.append(el('span', '', /^v/i.test(a.version) ? a.version : 'v' + a.version));
+    s.append(a.missing ? el('span', 'miss', 'APK file missing') : el('span', '', fmtBytes(a.size)));
+    s.append(el('span', '', a.downloads.toLocaleString() + ' download' + (a.downloads === 1 ? '' : 's')));
+    if (a.updated) s.append(el('span', '', 'Updated ' + fmtDate(a.updated)));
+    if (a.package) s.append(el('span', 'pkg', a.package));
+    info.append(s);
+    row.append(info);
+    const acts = el('div', 'acts');
+    const pb = el('button', a.published ? 'btn ghost sm' : 'btn gold sm', a.published ? 'Unpublish' : 'Publish'); pb.type = 'button';
+    pb.dataset.act = 'publish';
+    pb.title = a.published ? 'Hide from the store and the apps (nothing is deleted)' : 'Show in the store and the apps now';
+    pb.onclick = () => togglePublish(a, pb);
+    if (a.missing && !a.published) pb.disabled = true;
+    const eb = el('button', 'btn ghost sm', 'Edit'); eb.type = 'button'; eb.onclick = () => Editor.open(a);
+    const db = el('button', 'btn ghost sm', 'Delete'); db.type = 'button'; db.onclick = () => remove(a);
+    acts.append(pb, eb, db);
+    row.append(acts, gripButton('app', a.name, searching));
+    return row;
   }
   $('#adm-q').addEventListener('input', render);
 
@@ -487,11 +573,12 @@
   }
 
   async function togglePublish(a, btn) {
-    btn.disabled = true;
+    btn.disabled = true; btn.classList.add('busy');
     btn.textContent = a.published ? 'Unpublishing…' : 'Publishing…';
     try {
       const r = await api('publish', { json: { id: a.id, on: !a.published } });
       Object.assign(a, r.app);
+      applyOrder(r);
       render();
     } catch (e) { alert(e.message); render(); }
   }
@@ -499,8 +586,9 @@
   async function remove(a) {
     if (!(await ask('Delete ' + a.name + '?', 'The app is removed from the store immediately. Its files are deleted from storage after 6 hours (so downloads already in progress can finish).'))) return;
     try {
-      await api('delete', { json: { id: a.id } });
+      const r = await api('delete', { json: { id: a.id } });
       apps = apps.filter(x => x.id !== a.id);
+      applyOrder(r);
       render();
     } catch (e) { alert(e.message); }
   }
@@ -510,7 +598,7 @@
    * ===================================================================== */
   const Editor = (() => {
     const d = $('#editor'), form = $('#ed-form');
-    const f = { name: $('#f-name'), version: $('#f-version'), vcode: $('#f-vcode'), pkg: $('#f-package'), art: $('#f-art'), pub: $('#f-pub') };
+    const f = { name: $('#f-name'), version: $('#f-version'), vcode: $('#f-vcode'), pkg: $('#f-package'), cat: $('#f-cat'), art: $('#f-art'), pub: $('#f-pub') };
     const KIND = {
       tile: 'Padding removed — the picture fills the rounded tile.',
       floating: 'Logo centred with an even margin; black padding trimmed.',
@@ -533,7 +621,7 @@
       $('#drop-apk').classList.remove('has');
       setLogo(null);
       f.art.value = 'auto'; f.pub.checked = true; note('');
-      save.disabled = false; save.textContent = saveLabel();
+      save.disabled = false; save.classList.remove('busy'); save.textContent = saveLabel();
     }
     function setLogo(src) {
       const img = $('#logo-img');
@@ -575,7 +663,7 @@
       $('#drop-title').textContent = app ? 'Replace APK (optional)' : 'Drop APK here or click to choose';
       $('#drop-sub').textContent = app ? (app.missing ? 'The current APK file is missing — upload a new one' : 'Current: ' + fmtBytes(app.size) + ' · stays available until the new upload is validated') : 'Package name, version and icon are detected automatically';
       if (app) {
-        f.name.value = app.name; f.version.value = app.version || ''; f.vcode.value = app.versionCode || ''; f.pkg.value = app.package || '';
+        f.name.value = app.name; f.version.value = app.version || ''; f.vcode.value = app.versionCode || ''; f.pkg.value = app.package || ''; f.cat.value = app.category || '';
         f.art.value = app.art || 'auto'; f.pub.checked = !!app.published;
         save.textContent = saveLabel();
         setLogo(app.logo || null);
@@ -659,14 +747,14 @@
       else if (u.state === 'uploading') st.textContent = u.resumed ? 'Resumed previous upload' : 'Uploading';
       else if (u.state === 'retrying') st.textContent = u.note;
       else if (u.state === 'done') { st.textContent = 'Upload complete'; up.className = 'up done'; $('#up-cancel').hidden = true; $('#up-pct').textContent = '100%'; $('#up-fill').style.width = '100%'; }
-      else if (u.state === 'error') { st.textContent = u.error; up.className = 'up err'; $('#up-retry').hidden = false; if (pendingSave) { pendingSave = false; save.disabled = false; save.textContent = saveLabel(); } }
+      else if (u.state === 'error') { st.textContent = u.error; up.className = 'up err'; $('#up-retry').hidden = false; if (pendingSave) { pendingSave = false; save.disabled = false; save.classList.remove('busy'); save.textContent = saveLabel(); } }
     }
 
     $('#up-retry').onclick = () => { up.className = 'up'; $('#up-retry').hidden = true; uploader.start(); };
     $('#up-cancel').onclick = () => {
       if (uploader) uploader.cancel();
       uploader = null; uploadToken = null; up.hidden = true; pendingSave = false;
-      save.disabled = false; save.textContent = saveLabel();
+      save.disabled = false; save.classList.remove('busy'); save.textContent = saveLabel();
       $('#drop-apk').classList.remove('has');
       $('#drop-title').textContent = cur ? 'Replace APK (optional)' : 'Drop APK here or click to choose';
       $('#drop-sub').textContent = 'Upload cancelled';
@@ -680,17 +768,18 @@
       if (!cur && !uploader) { showError('Choose an APK file to upload.'); return; }
       if (uploader && uploader.state !== 'done') {
         if (uploader.state === 'error') { showError('The upload stopped. Press Retry to continue it.'); return; }
-        pendingSave = true; save.disabled = true; save.textContent = 'Saves when upload finishes…';
+        pendingSave = true; save.disabled = true; save.classList.add('busy'); save.textContent = 'Saves after upload…';
         return;
       }
       if (saving) return;
-      saving = true; save.disabled = true; save.textContent = uploadToken ? 'Validating APK…' : 'Saving…';
+      saving = true; save.disabled = true; save.classList.add('busy'); save.textContent = uploadToken ? 'Validating APK…' : 'Saving…';
       const fd = new FormData();
       if (cur) fd.append('id', cur.id);
       fd.append('name', f.name.value.trim());
       fd.append('version', f.version.value.trim());
       fd.append('versionCode', f.vcode.value.trim());
       fd.append('package', f.pkg.value.trim());
+      fd.append('category', f.cat.value.trim());
       fd.append('art', f.art.value);
       fd.append('published', f.pub.checked ? '1' : '0');
       if (uploadToken) fd.append('upload', uploadToken);
@@ -699,7 +788,9 @@
         const r = await api('save', { form: fd });
         const a = r.app;
         const old = cur && apps.find(x => x.id === cur.id);
-        if (old) apps[apps.indexOf(old)] = a; else apps.unshift(a);
+        // New apps join the bottom of the catalogue; edits keep their place (the server decides, applyOrder shows it).
+        if (old) apps[apps.indexOf(old)] = a; else apps.push(a);
+        applyOrder(r);
         uploader = null;
         d.close();
         render();
@@ -707,7 +798,7 @@
         showError(e.message);
         if (/expired|upload it again/i.test(e.message)) { uploadToken = null; uploader = null; up.hidden = true; }
       } finally {
-        saving = false; pendingSave = false; save.disabled = false; save.textContent = saveLabel();
+        saving = false; pendingSave = false; save.disabled = false; save.classList.remove('busy'); save.textContent = saveLabel();
       }
     }
 
@@ -739,6 +830,187 @@
     });
     return { open };
   })();
+
+  /* =====================================================================
+   * Manual order, right in the list: ▲ ▼ buttons, a drag handle (mouse, touch, pen) and the arrow keys on a focused
+   * handle. Every change is saved automatically (quick repeated presses become one request). If a save fails, the
+   * last order the server confirmed is put back; if the catalogue changed elsewhere, the latest list is loaded.
+   * ===================================================================== */
+  const Order = (() => {
+    let timer = 0, inflight = false, again = false, drag = null;
+    let confirmed = apps.map(a => a.id);            // last order the server has
+    const st = $('#order-state');
+    let stTimer = 0;
+    function state(m, kind = '') {
+      clearTimeout(stTimer);
+      st.textContent = m; st.className = 'order-state ' + kind;
+      if (kind === 'ok') stTimer = setTimeout(() => { st.textContent = ''; st.className = 'order-state'; }, 2500);
+    }
+
+    function focusAfter(kind, key, sel) {
+      const host = kind === 'cat' ? list.querySelector(`.grp[data-cat="${CSS.escape(key)}"] .grp-h`) : list.querySelector(`.row[data-id="${key}"]`);
+      if (!host) return;
+      let f = host.querySelector(sel);
+      if (!f || f.disabled) f = host.querySelector('.arr:not([disabled])') || host.querySelector('.grip');
+      if (f) f.focus({ preventScroll: true });
+      const r = host.getBoundingClientRect();
+      if (r.top < 70 || r.bottom > innerHeight) host.scrollIntoView({ block: 'nearest' });
+    }
+
+    function move(kind, key, dir, sel) {
+      const groups = groupsOf(apps);
+      if (kind === 'cat') {
+        const i = groups.findIndex(g => g.name === key), j = i + dir;
+        if (i < 0 || j < 0 || j >= groups.length) return;
+        [groups[i], groups[j]] = [groups[j], groups[i]];
+      } else {
+        const g = groups.find(x => x.items.some(a => a.id === key));
+        const i = g.items.findIndex(a => a.id === key), j = i + dir;
+        if (j < 0 || j >= g.items.length) return;
+        [g.items[i], g.items[j]] = [g.items[j], g.items[i]];
+      }
+      apps = groups.flatMap(g => g.items);
+      render();
+      focusAfter(kind, key, sel);
+      changed();
+    }
+    const keyOf = btn => btn.dataset.kind === 'cat' ? btn.closest('.grp').dataset.cat : btn.closest('.row').dataset.id;
+
+    list.addEventListener('click', e => {
+      const b = e.target.closest('button.arr');
+      if (b && !b.disabled) move(b.dataset.kind, keyOf(b), +b.dataset.dir, `.arr[data-dir="${b.dataset.dir}"]`);
+    });
+    list.addEventListener('keydown', e => {
+      const g = e.target.closest('button.grip');
+      if (!g || g.disabled || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      move(g.dataset.kind, keyOf(g), e.key === 'ArrowUp' ? -1 : 1, '.grip');
+    });
+
+    /* ---- drag and drop: the item follows the pointer; neighbours make room as soon as it passes their middle ---- */
+    list.addEventListener('pointerdown', e => {
+      const g = e.target.closest('button.grip');
+      if (!g || g.disabled || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      const item = g.dataset.kind === 'cat' ? g.closest('.grp') : g.closest('.row');
+      const r = item.getBoundingClientRect();
+      drag = { id: e.pointerId, kind: g.dataset.kind, item, parent: item.parentElement, grab: e.clientY - r.top, y: e.clientY, y0: e.clientY, raf: 0, before: [...item.parentElement.children].indexOf(item) };
+      try { g.setPointerCapture(e.pointerId); } catch (_) {}
+      item.classList.add('dragging');
+      document.body.classList.add('is-dragging');
+      drag.raf = requestAnimationFrame(tick);
+    });
+    const siblings = () => [...drag.parent.children].filter(c => c !== drag.item && c.matches(drag.kind === 'cat' ? '.grp' : '.row'));
+    function layout() {
+      const it = drag.item;
+      it.style.transform = '';
+      const natural = it.getBoundingClientRect().top;
+      const want = drag.y - drag.grab, h = it.offsetHeight;
+      for (const s of siblings()) {
+        const r = s.getBoundingClientRect(), sm = r.top + r.height / 2;
+        const before = it.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_PRECEDING;
+        if (before && want < sm && want < natural) { drag.parent.insertBefore(it, s); return layout(); }
+        if (!before && want + h > sm && want > natural) { drag.parent.insertBefore(it, s.nextSibling); return layout(); }
+      }
+      // An app stays inside its own list (its category); a category inside the list of categories.
+      const pr = drag.parent.getBoundingClientRect();
+      const y = Math.max(pr.top - 6, Math.min(pr.bottom - h + 6, want));
+      it.style.transform = `translateY(${y - natural}px)`;
+    }
+    function tick() {
+      if (!drag) return;
+      const edge = Math.min(90, innerHeight * 0.15);
+      let v = 0;
+      // Auto-scroll only once the item is being moved towards that edge (grabbing near the edge must not scroll).
+      if (drag.y < edge && drag.y < drag.y0 - 8) v = -Math.ceil((edge - drag.y) / 6);
+      else if (drag.y > innerHeight - edge && drag.y > drag.y0 + 8) v = Math.ceil((drag.y - innerHeight + edge) / 6);
+      if (v) scrollBy(0, v);
+      layout();
+      drag.raf = requestAnimationFrame(tick);
+    }
+    // Window-level: moving the item in the page releases pointer capture, so events are followed wherever they land.
+    window.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.y = e.clientY; e.preventDefault(); } }, { passive: false });
+    function drop(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      cancelAnimationFrame(drag.raf);
+      if (e.type !== 'pointercancel') layout();
+      const { kind, item, parent, before } = drag;
+      item.style.transform = ''; item.classList.remove('dragging'); document.body.classList.remove('is-dragging');
+      drag = null;
+      const key = kind === 'cat' ? item.dataset.cat : item.dataset.id;
+      if ([...parent.children].indexOf(item) === before) { focusAfter(kind, key, '.grip'); return; }   // not moved
+      // The DOM order is now the order.
+      const byId = new Map(apps.map(a => [a.id, a]));
+      const groups = groupsOf(apps);
+      if (kind === 'cat') {
+        const names = [...list.querySelectorAll(':scope > .grp')].map(x => x.dataset.cat);
+        groups.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+      } else {
+        const g = groups.find(x => x.items.some(a => a.id === key));
+        g.items = [...parent.querySelectorAll(':scope > .row')].map(x => byId.get(x.dataset.id));
+      }
+      apps = groups.flatMap(g => g.items);
+      render();
+      const host = kind === 'cat' ? list.querySelector(`.grp[data-cat="${CSS.escape(key)}"]`) : list.querySelector(`.row[data-id="${key}"]`);
+      if (host) { host.classList.add('dropped'); setTimeout(() => host.classList.remove('dropped'), 700); }
+      focusAfter(kind, key, '.grip');
+      changed();
+    }
+    window.addEventListener('pointerup', drop);
+    window.addEventListener('pointercancel', drop);
+    window.addEventListener('blur', () => { if (drag) drop({ pointerId: drag.id, type: 'pointerup' }); });
+
+    /* ---- automatic saving ---- */
+    function changed() {
+      state('Saving order…', 'busy');
+      clearTimeout(timer);
+      timer = setTimeout(flush, 450);
+    }
+    async function flush() {
+      timer = 0;
+      if (inflight) { again = true; return; }
+      inflight = true;
+      const ids = apps.map(a => a.id);
+      try {
+        const r = await api('order', { json: { order: ids, categories: groupsOf(apps).map(g => g.name), base: orderBase } });
+        confirmed = ids;
+        orderBase = r.base;
+        if (!again && !timer) { applyOrder(r); state('Order saved ✓', 'ok'); }
+      } catch (e) {
+        again = false; clearTimeout(timer); timer = 0;
+        if (e.status === 409) {
+          // Changed in another window or by another administrator: never overwrite it. Show the latest list.
+          await reload();
+          state('The catalogue was changed elsewhere. The latest order is shown; please try again.', 'err');
+        } else {
+          // Not saved (offline, session expired…): go back to the order the server really has.
+          const pos = new Map(confirmed.map((id, i) => [id, i]));
+          apps.sort((x, y) => (pos.has(x.id) ? pos.get(x.id) : 1e9) - (pos.has(y.id) ? pos.get(y.id) : 1e9));
+          render();
+          state('Order not saved: ' + e.message + ' The previous order is restored.', 'err');
+        }
+      } finally {
+        inflight = false;
+        if (again) { again = false; flush(); }
+      }
+    }
+    async function reload() {
+      try {
+        const r = await api('list', { method: 'GET' });
+        apps = r.apps; orderBase = r.base; confirmed = apps.map(a => a.id);
+        render();
+      } catch (_) { location.reload(); }
+    }
+    window.addEventListener('beforeunload', e => { if (timer || inflight) { flush(); e.preventDefault(); e.returnValue = ''; } });
+    return { pending: () => !!(timer || inflight), synced: r => { confirmed = apps.map(a => a.id); } };
+  })();
+
+  function flash(m) {
+    let t = $('#toast');
+    if (!t) { t = el('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
+    t.textContent = m; t.classList.add('show');
+    clearTimeout(flash.t); flash.t = setTimeout(() => t.classList.remove('show'), 3200);
+  }
 
   $('#btn-new').addEventListener('click', () => Editor.open(null));
   render();

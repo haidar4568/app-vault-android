@@ -331,7 +331,8 @@ public final class MainActivity extends Activity implements Downloads.Observer {
         else {
             shown = new ArrayList<>();
             for (Catalog.App a : all) {
-                if (a.name.toLowerCase(Locale.ROOT).contains(q) || a.pkg.toLowerCase(Locale.ROOT).contains(q)) shown.add(a);
+                if (a.name.toLowerCase(Locale.ROOT).contains(q) || a.pkg.toLowerCase(Locale.ROOT).contains(q)
+                        || a.category.toLowerCase(Locale.ROOT).contains(q)) shown.add(a);
             }
         }
         boolean hadFocus = grid.hasFocus();

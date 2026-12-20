@@ -38,7 +38,7 @@ header('Cache-Control: no-cache');
 <main class="wrap">
   <div class="grid" id="grid">
 <?php foreach ($apps as $a): ?>
-    <a class="card" href="<?= h($a['apk']) ?>" download="<?= h($a['fileName']) ?>" data-id="<?= h($a['id']) ?>" data-name="<?= h(mb_strtolower(trim($a['name'] . ' ' . $a['package']))) ?>">
+    <a class="card" href="<?= h($a['apk']) ?>" download="<?= h($a['fileName']) ?>" data-id="<?= h($a['id']) ?>" data-name="<?= h(mb_strtolower(trim($a['name'] . ' ' . $a['package'] . ' ' . $a['category']))) ?>">
       <span class="ic"><?php if ($a['logo']): ?><img src="<?= h($a['logo']) ?>" alt="" width="256" height="256" decoding="async"<?= $count > 12 ? ' loading="lazy"' : '' ?>><?php else: ?><span class="ph"><?= h(mb_strtoupper(mb_substr($a['name'], 0, 1))) ?></span><?php endif; ?></span>
       <span class="nm"><?= h($a['name']) ?></span>
       <span class="mt"><?php if ($a['version'] !== ''): ?><span><?= h(version_label($a['version'])) ?></span><?php endif; ?><span><?= h(size_label($a['size'])) ?></span></span>
