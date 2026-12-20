@@ -79,6 +79,12 @@ the keyboard is open), only the form scrolls, and the action bar is outside the 
   `b5d381d8742ff3c0f9d9bf8b947fa4811bb7e3595dda3993e32df510d62846fd`, package
   `com.jclicktv.appvault`, so it installs over 2.0.x/2.1.0.
 
+### GitHub Actions (run 50621737967, commit 6ea2e16)
+Website checks (PHP syntax, artwork tests, order tests), unit and UI tests, and lint passed. The
+run stops at "Prepare release signing key" because the four signing secrets are not set in the
+repository yet (see GITHUB-SECRETS-STEP-BY-STEP.md); the signed APK above was built locally with
+the same key.
+
 ### Not tested in 2.2
 - Real phones, tablets and TVs. Samsung Internet and iPhone Safari were **emulated** (screen
   sizes, user agent, touch, viewport behaviour) in Chromium; no WebKit engine or Samsung device
