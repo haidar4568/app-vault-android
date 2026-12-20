@@ -108,6 +108,11 @@ Your four logos, as reproduced (before → after):
 - Display logos are 2–70 KB, versus 6–121 KB for the originals; JPEG originals use WebP q92,
   the others lossless.
 
+**GitHub Actions** run 50614542051 on branch `claude/jc-app-store-v2` (commit 003f13f): SDK step ✓, the new
+website checks (PHP syntax + artwork tests) ✓, unit and UI tests ✓, lint ✓. It then stopped at
+**Prepare release signing key**, as expected until the four signing secrets are added (see
+`GITHUB-SECRETS-STEP-BY-STEP.md`). The release APK above was built and signed locally with the same key.
+
 ### Not tested in 2.1
 
 - **Physical devices:** installing over 2.0.1, the gold Refresh button on a real remote, and
